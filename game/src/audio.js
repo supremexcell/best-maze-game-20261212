@@ -1,5 +1,7 @@
-// Procedural WebAudio sounds for Lantern Deep. No audio files: every blip is
-// a short oscillator or noise burst shaped by an envelope.
+// Procedural WebAudio sound for EMBERWAKE. No audio files: every blip is
+// a short oscillator or noise burst shaped by an envelope, and the ambient
+// pad music is two detuned oscillators per chord through a slow filter —
+// a sunken vault hum that starts on first input and toggles with M.
 
 let ctx = null;
 let master = null;
@@ -56,6 +58,88 @@ function noiseBurst(dur, gain, filterFreq) {
   src.start(t0);
 }
 
+// --- Ambient pad music -----------------------------------------------------
+// A slow four-chord drift (Am – F – C – G) voiced as soft triangle pads.
+// Each chord fades in over two seconds and out over the next; the loop
+// schedules one chord at a time so stopping is clean.
+
+const PAD_CHORDS = [
+  [110.0, 164.8, 261.6, 329.6],
+  [87.3, 130.8, 220.0, 349.2],
+  [98.0, 196.0, 261.6, 392.0],
+  [98.0, 146.8, 246.9, 392.0],
+];
+const PAD_CHORD_SECONDS = 5.2;
+
+let musicOn = true;
+let musicPlaying = false;
+let musicTimer = null;
+let chordIndex = 0;
+let padVoices = [];
+
+function playPadChord(freqs) {
+  if (!ctx || !master) return;
+  const t0 = ctx.currentTime;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(420, t0);
+  filter.frequency.linearRampToValueAtTime(760, t0 + PAD_CHORD_SECONDS * 0.5);
+  filter.frequency.linearRampToValueAtTime(420, t0 + PAD_CHORD_SECONDS);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0, t0);
+  gain.gain.linearRampToValueAtTime(0.055, t0 + 2.0);
+  gain.gain.setValueAtTime(0.055, t0 + PAD_CHORD_SECONDS - 1.6);
+  gain.gain.linearRampToValueAtTime(0, t0 + PAD_CHORD_SECONDS + 0.4);
+  filter.connect(gain);
+  gain.connect(master);
+  for (const freq of freqs) {
+    for (const detune of [-4, 4]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      osc.detune.value = detune;
+      osc.connect(filter);
+      osc.start(t0);
+      osc.stop(t0 + PAD_CHORD_SECONDS + 0.5);
+      padVoices.push(osc);
+    }
+  }
+}
+
+function scheduleNextChord() {
+  if (!musicPlaying) return;
+  playPadChord(PAD_CHORDS[chordIndex % PAD_CHORDS.length]);
+  chordIndex++;
+  musicTimer = setTimeout(scheduleNextChord, PAD_CHORD_SECONDS * 1000);
+}
+
+export function startMusic() {
+  if (!ctx || musicPlaying || !musicOn) return;
+  musicPlaying = true;
+  scheduleNextChord();
+}
+
+export function stopMusic() {
+  musicPlaying = false;
+  if (musicTimer) clearTimeout(musicTimer);
+  musicTimer = null;
+  for (const osc of padVoices) {
+    try { osc.stop(); } catch { /* already stopped */ }
+  }
+  padVoices = [];
+}
+
+export function toggleMusic() {
+  musicOn = !musicOn;
+  if (musicOn) startMusic();
+  else stopMusic();
+  return musicOn;
+}
+
+export function musicEnabled() {
+  return musicOn;
+}
+
 export const sfx = {
   step() {
     noiseBurst(0.05, 0.10, 700);
@@ -89,5 +173,46 @@ export const sfx = {
   start() {
     tone(392, 0.12, 'triangle', 0.35);
     tone(587, 0.18, 'triangle', 0.35, null, 0.08);
+  },
+  flask() {
+    tone(520, 0.1, 'sine', 0.35, 780);
+    tone(1040, 0.16, 'sine', 0.28, null, 0.07);
+    noiseBurst(0.12, 0.1, 1600);
+  },
+  torch() {
+    noiseBurst(0.22, 0.2, 900);
+    tone(440, 0.2, 'triangle', 0.3, 660, 0.04);
+  },
+  shield() {
+    tone(740, 0.14, 'sine', 0.35);
+    tone(1108, 0.22, 'sine', 0.3, null, 0.06);
+  },
+  shieldPop() {
+    tone(900, 0.16, 'sine', 0.4, 240);
+    noiseBurst(0.14, 0.25, 2000);
+  },
+  urchin() {
+    tone(300, 0.14, 'square', 0.3, 140);
+    noiseBurst(0.1, 0.3, 1200);
+  },
+  shadeTouch() {
+    tone(196, 0.4, 'sawtooth', 0.22, 65);
+    noiseBurst(0.3, 0.2, 300);
+  },
+  shadeNear() {
+    tone(233, 0.25, 'sine', 0.16, 220);
+  },
+  tide() {
+    noiseBurst(0.5, 0.16, 500);
+    tone(174, 0.45, 'sine', 0.14, 130);
+  },
+  lowOil() {
+    tone(880, 0.09, 'sine', 0.2);
+    tone(880, 0.09, 'sine', 0.2, null, 0.14);
+  },
+  stamp() {
+    tone(140, 0.18, 'sine', 0.55, 70);
+    noiseBurst(0.12, 0.3, 700);
+    tone(784, 0.25, 'triangle', 0.3, null, 0.1);
   },
 };
