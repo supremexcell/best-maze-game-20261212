@@ -1,4 +1,4 @@
-// Lantern Deep local server (Node 22, standard library only).
+// EMBERWAKE local server (Node 22, standard library only).
 // Serves game/ on http://localhost:8080 so the entry can be played and
 // screenshotted in desktop Chrome without a build step. Development only.
 
@@ -54,5 +54,5 @@ createServer((request, response) => {
   });
   createReadStream(file).pipe(response);
 }).listen(port, '127.0.0.1', () => {
-  console.log(`Lantern Deep is on http://localhost:${port}`);
+  console.log(`EMBERWAKE is on http://localhost:${port}`);
 });
