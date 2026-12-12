@@ -1,9 +1,13 @@
-// Maze generation and pathfinding for Lantern Deep.
+// Maze generation and pathfinding for EMBERWAKE.
 // A maze is a grid of cells; each cell knows its four walls. Generation is a
 // recursive backtracker, then a braid pass knocks out some dead-end walls so
-// routes fork instead of forcing one long corridor.
+// routes fork instead of forcing one long corridor. Placement then deals the
+// vault its stakes — keys before gates, oil flasks along the true route,
+// torches as checkpoints, urchins and tide cells that can never seal the
+// way out — each guarantee proved by the headless playtest.
 
 import { mulberry32, shuffle, randInt } from './random.js';
+import { FLASK_ROUTE_GAP } from './config.js';
 
 export const DIRS = [
   { name: 'north', dx: 0, dy: -1, wall: 'n', opposite: 's' },
@@ -179,6 +183,100 @@ function distancesFrom(maze, from, blocked) {
   return dist;
 }
 
+// The route a perfect keeper must walk: start, each key, its gate, then
+// the exit. Par, flask spacing and torch checkpoints all hang off this
+// route, and the playtest walks it to prove the vault can be beaten.
+// With two gates either order may be shorter, so every gate order is
+// tried and the shortest honest route wins — par is never beatable by
+// reordering keys.
+export function requiredRoute(maze) {
+  const orders = permutations(maze.gates.map((g) => g.id));
+  let best = null;
+  for (const order of orders) {
+    const route = routeForGateOrder(maze, order);
+    if (route && (!best || route.length < best.length)) best = route;
+  }
+  return best;
+}
+
+function permutations(list) {
+  if (list.length <= 1) return [list.slice()];
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const rest = list.slice(0, i).concat(list.slice(i + 1));
+    for (const tail of permutations(rest)) out.push([list[i], ...tail]);
+  }
+  return out;
+}
+
+function routeForGateOrder(maze, order) {
+  const route = [{ x: maze.start.x, y: maze.start.y }];
+  const collected = new Set();
+  const appendLeg = (leg) => {
+    if (!leg) return false;
+    for (let i = 1; i < leg.length; i++) {
+      route.push({ x: leg[i].x, y: leg[i].y });
+      // A key walked over on the way to another counts as collected —
+      // par must credit the keeper who pockets it in passing.
+      const keyHere = maze.keys.find((k) => k.x === leg[i].x && k.y === leg[i].y);
+      if (keyHere) collected.add(keyHere.id);
+    }
+    return true;
+  };
+  const opened = new Set();
+  let pos = maze.start;
+  for (const gateId of order) {
+    const gate = maze.gates.find((g) => g.id === gateId);
+    const key = maze.keys.find((k) => k.id === gateId);
+    if (!collected.has(gateId)) {
+      const shut = new Set(
+        maze.gates.filter((g) => !opened.has(g.id)).map((g) => cellKey(g.x, g.y)),
+      );
+      if (!appendLeg(findPath(maze, pos, key, shut))) return null;
+      pos = key;
+    }
+    opened.add(gateId);
+    const stillShut = new Set(
+      maze.gates.filter((g) => !opened.has(g.id)).map((g) => cellKey(g.x, g.y)),
+    );
+    if (!appendLeg(findPath(maze, pos, gate, stillShut))) return null;
+    pos = gate;
+  }
+  const shut = new Set(
+    maze.gates.filter((g) => !opened.has(g.id)).map((g) => cellKey(g.x, g.y)),
+  );
+  if (!appendLeg(findPath(maze, pos, maze.exit, shut))) return null;
+  return route;
+}
+
+function gatesAlongSolution(maze) {
+  const order = new Map(maze.solution.map((c, i) => [cellKey(c.x, c.y), i]));
+  return maze.gates.slice().sort(
+    (a, b) => (order.get(cellKey(a.x, a.y)) ?? 0) - (order.get(cellKey(b.x, b.y)) ?? 0),
+  );
+}
+
+// Could a keeper still finish with these extra cells barred (a flooded
+// tide, say)? Keys must stay reachable before their gates and the exit
+// after them. Tide placement only accepts cells that keep this true.
+export function routeExistsWithBlocked(maze, extraBlocked) {
+  const opened = new Set();
+  let pos = maze.start;
+  const blockedWith = () => {
+    const blocked = new Set(extraBlocked);
+    for (const g of maze.gates) if (!opened.has(g.id)) blocked.add(cellKey(g.x, g.y));
+    return blocked;
+  };
+  for (const gate of gatesAlongSolution(maze)) {
+    const key = maze.keys.find((k) => k.id === gate.id);
+    if (!findPath(maze, pos, key, blockedWith())) return false;
+    opened.add(gate.id);
+    if (!findPath(maze, key, gate, blockedWith())) return false;
+    pos = gate;
+  }
+  return !!findPath(maze, pos, maze.exit, blockedWith());
+}
+
 // Gems reward detours (dead ends and far corners). Each gate sits on the
 // solution route; its key waits somewhere reachable before that gate, so the
 // level is always solvable and the key is always worth the walk.
@@ -232,5 +330,158 @@ function placePickups(maze, spec, rng) {
     if (tooClose) continue;
     maze.gems.push({ x: spot.x, y: spot.y, taken: false, hue: randInt(rng, 0, 1) });
     taken.add(cellKey(spot.x, spot.y));
+  }
+
+  // The true route (keys, gates, exit) sets par honestly and anchors the
+  // oil and torch guarantees below.
+  const route = requiredRoute(maze) || maze.solution;
+  maze.route = route;
+  maze.par = Math.max(1, route.length - 1);
+  const routeKeys = new Set(route.map((c) => cellKey(c.x, c.y)));
+  const routeCellNear = (idx) => {
+    for (let off = 0; off < route.length; off++) {
+      for (const j of [idx + off, idx - off]) {
+        if (j < 1 || j >= route.length - 1) continue;
+        if (!taken.has(cellKey(route[j].x, route[j].y))) return route[j];
+      }
+    }
+    return null;
+  };
+
+  // Oil flasks: one at least every FLASK_ROUTE_GAP steps of the true
+  // route, so a keeper who walks it never runs dry; two more reward
+  // dead-end detours. The playtest simulates the drain to prove it.
+  maze.flasks = [];
+  for (let idx = FLASK_ROUTE_GAP; idx < route.length - 2; idx += FLASK_ROUTE_GAP) {
+    const cell = routeCellNear(idx);
+    if (!cell) continue;
+    maze.flasks.push({ x: cell.x, y: cell.y, taken: false, onRoute: true });
+    taken.add(cellKey(cell.x, cell.y));
+  }
+  const flaskSpots = gemSpots.filter((s) => !taken.has(cellKey(s.x, s.y)));
+  for (let i = 0; i < Math.min(2, flaskSpots.length); i++) {
+    const spot = flaskSpots[i * 3] || flaskSpots[i];
+    if (!spot || taken.has(cellKey(spot.x, spot.y))) continue;
+    maze.flasks.push({ x: spot.x, y: spot.y, taken: false, onRoute: false });
+    taken.add(cellKey(spot.x, spot.y));
+  }
+
+  // Torches: checkpoints spaced along the true route. Stepping on one
+  // lights it — the keeper's respawn point and a small chart reveal.
+  maze.torches = [];
+  for (let i = 0; i < spec.torches; i++) {
+    const idx = Math.floor((route.length * (i + 1)) / (spec.torches + 1));
+    const cell = routeCellNear(idx);
+    if (!cell) continue;
+    maze.torches.push({ x: cell.x, y: cell.y, lit: false });
+    taken.add(cellKey(cell.x, cell.y));
+  }
+
+  // Bubble shield: one per vault from level 2, tucked on a side route so
+  // fetching it is a real detour decision.
+  maze.shieldPickup = null;
+  if (spec.shield) {
+    const spots = [];
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const k = cellKey(x, y);
+        if (taken.has(k)) continue;
+        const d = distStart.get(k) ?? 0;
+        if (d < 6) continue;
+        const degree = neighbours(maze, x, y, null).length;
+        spots.push({ x, y, score: (degree === 1 ? 8 : 0) + (routeKeys.has(k) ? -6 : 2) + d * 0.2 + rng() * 3 });
+      }
+    }
+    spots.sort((a, b) => b.score - a.score);
+    if (spots.length > 0) {
+      maze.shieldPickup = { x: spots[0].x, y: spots[0].y, taken: false };
+      taken.add(cellKey(spots[0].x, spots[0].y));
+    }
+  }
+
+  // Urchin beds: some squarely on the true route (pay 5 seconds, spend
+  // the shield, or route around), some on side corridors. A stepped-on
+  // bed is crushed, so no urchin can ever seal a vault.
+  maze.urchins = [];
+  const routeFractions = [0.3, 0.55, 0.8];
+  let routeUrchins = 0;
+  for (let i = 0; i < spec.urchins; i++) {
+    let cell = null;
+    if (i % 2 === 0 && routeUrchins < routeFractions.length) {
+      cell = routeCellNear(Math.floor(route.length * routeFractions[routeUrchins]));
+      routeUrchins++;
+    }
+    if (!cell) {
+      const spots = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const k = cellKey(x, y);
+          if (taken.has(k) || routeKeys.has(k)) continue;
+          const d = distStart.get(k) ?? 0;
+          if (d < 5) continue;
+          if (neighbours(maze, x, y, null).length !== 2) continue;
+          spots.push({ x, y, score: rng() * 4 + d * 0.1 });
+        }
+      }
+      spots.sort((a, b) => b.score - a.score);
+      cell = spots[0] || null;
+    }
+    if (!cell) continue;
+    maze.urchins.push({ x: cell.x, y: cell.y, crushed: false });
+    taken.add(cellKey(cell.x, cell.y));
+  }
+
+  // Tide cells: marked corridors near the true route that flood and drain
+  // on the step counter. A cell is only accepted if barring it (with the
+  // tide cells already chosen) still leaves a full key-to-exit route.
+  maze.tideCells = [];
+  if (spec.tideCells > 0) {
+    const candidates = [];
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const k = cellKey(x, y);
+        if (taken.has(k)) continue;
+        if (neighbours(maze, x, y, null).length < 2) continue;
+        let nearRoute = 99;
+        for (const c of route) nearRoute = Math.min(nearRoute, Math.abs(c.x - x) + Math.abs(c.y - y));
+        if (nearRoute > 3) continue;
+        candidates.push({ x, y, score: (routeKeys.has(k) ? 3 : 0) + (3 - nearRoute) + rng() * 2 });
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    const chosen = new Set();
+    for (const cand of candidates) {
+      if (maze.tideCells.length >= spec.tideCells) break;
+      const trial = new Set(chosen);
+      trial.add(cellKey(cand.x, cand.y));
+      if (!routeExistsWithBlocked(maze, trial)) continue;
+      chosen.add(cellKey(cand.x, cand.y));
+      maze.tideCells.push({ x: cand.x, y: cand.y });
+      taken.add(cellKey(cand.x, cand.y));
+    }
+  }
+
+  // Shade spawn: the far end of the vault from the keeper's start, off
+  // the true route and away from every key, so the hunt begins at a
+  // distance and the keeper's speed — not a head-on ambush at a key —
+  // decides the chase.
+  maze.shadeSpawn = null;
+  if (spec.shade) {
+    const keyDist = new Map();
+    for (const key of maze.keys) {
+      for (const [k, d] of distancesFrom(maze, key, null)) {
+        if (!keyDist.has(k) || d < keyDist.get(k)) keyDist.set(k, d);
+      }
+    }
+    const candidates = [];
+    for (const [k, d] of distStart) {
+      if (taken.has(k) || routeKeys.has(k)) continue;
+      const [x, y] = k.split(',').map(Number);
+      if (Math.abs(x - exit.x) + Math.abs(y - exit.y) < 2) continue;
+      candidates.push({ x, y, d, kd: keyDist.get(k) ?? 99 });
+    }
+    candidates.sort((a, b) => b.d - a.d);
+    const pick = candidates.find((c) => c.kd >= 4) || candidates[0];
+    if (pick) maze.shadeSpawn = { x: pick.x, y: pick.y };
   }
 }
