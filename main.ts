@@ -1,10 +1,13 @@
-// Lantern Deep — make.fun hand-in program (Node 22, standard library only).
+// EMBERWAKE (v2) — make.fun hand-in program (Node 22, standard library only).
 //
 // The entry is the game/ folder beside this file: plain static files a
 // desktop browser loads offline. This program copies game/ and screenshots/
 // into the output directory (/output in the grader, MAKEFUN_OUTPUT_DIR
 // elsewhere) and writes dossier.json there with the vendored make.fun
-// library, so the judge reads exactly what the scorer rebuilds.
+// library, so the judge reads exactly what the scorer rebuilds. v2 rethemed
+// the game to five sunken vaults charted on parchment, with lantern oil,
+// a hunting shade, tide gates and escape grades; the hand-in is unchanged
+// in shape — the same copies, the same caps, the same refusal behaviour.
 //
 // Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
@@ -47,12 +50,12 @@ function handIn(): void {
 
 try {
   handIn();
-  console.log('Lantern Deep: game/, screenshots/ and dossier.json written to', outputDir);
+  console.log('EMBERWAKE: game/, screenshots/ and dossier.json written to', outputDir);
 } catch (err) {
   if (err instanceof DossierError) {
     // A refusal names the cap or rule the entry breaks; surface it verbatim
     // so the local run shows what to fix before submitting.
-    console.error(`Lantern Deep: dossier refused (${err.limit ?? 'input'}): ${err.message}`);
+    console.error(`EMBERWAKE: dossier refused (${err.limit ?? 'input'}): ${err.message}`);
     process.exitCode = 1;
   } else {
     throw err;
