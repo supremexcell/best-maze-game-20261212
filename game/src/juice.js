@@ -1,6 +1,7 @@
-// Hand-rolled juice for Lantern Deep: a particle pool, floating score text,
-// trauma-based screen shake and a short hitstop. Juice only reads events;
-// it never changes gameplay state.
+// Hand-rolled juice for EMBERWAKE: a particle pool, floating score text,
+// trauma-based screen shake and a short hitstop. Footstep dust, gem
+// sparkle trails and exit confetti are presets over the same pool. Juice
+// only reads events; it never changes gameplay state.
 
 import { clamp } from './random.js';
 
@@ -46,6 +47,56 @@ export class Juice {
         vx: Math.cos(angle) * 150,
         vy: Math.sin(angle) * 150,
         life: 0, ttl: 0.5, size: 2.6, color, gravity: 0,
+      });
+    }
+  }
+
+  // A soft puff of vault dust under the keeper's boots.
+  dust(x, y, color) {
+    if (this.reduced) return;
+    for (let i = 0; i < 4; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 10,
+        y: y + (Math.random() - 0.5) * 4,
+        vx: (Math.random() - 0.5) * 26,
+        vy: -8 - Math.random() * 16,
+        life: 0, ttl: 0.45 + Math.random() * 0.3, size: 2.4,
+        color: color || '#d8c9a0', gravity: -14,
+      });
+    }
+  }
+
+  // Sparkles strung along the cells the keeper just walked — the gem's
+  // light trailing home. Points are pixel positions, oldest first.
+  sparkleTrail(points, color) {
+    if (this.reduced) return;
+    points.forEach((p, i) => {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: p.x, y: p.y,
+        vx: (Math.random() - 0.5) * 18,
+        vy: -22 - Math.random() * 20,
+        life: -i * 0.03, ttl: 0.55, size: 2.2,
+        color, gravity: 26,
+      });
+    });
+  }
+
+  // Exit confetti: bright paper thrown up and left to fall.
+  confetti(x, y) {
+    if (this.reduced) return;
+    const colors = ['#52ffa8', '#ffd94d', '#4dd8ff', '#ff7ad9', '#ffb347'];
+    for (let i = 0; i < 72; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.7;
+      const speed = 130 + Math.random() * 190;
+      this.particles.push({
+        x, y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0, ttl: 0.9 + Math.random() * 0.7, size: 3.5,
+        color: colors[i % colors.length], gravity: 260,
       });
     }
   }
@@ -100,7 +151,7 @@ export class Juice {
 
   draw(ctx) {
     for (const p of this.particles) {
-      const a = 1 - p.life / p.ttl;
+      const a = clamp(1 - p.life / p.ttl, 0, 1);
       ctx.globalAlpha = a;
       ctx.fillStyle = p.color;
       ctx.beginPath();
