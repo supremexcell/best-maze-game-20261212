@@ -1,4 +1,4 @@
-// EMBERWAKE — tuning numbers, vault themes and the level table.
+// NEON CIRCUIT — tuning numbers, sector themes and the level table.
 // One clear job: every magic number the other modules read lives here.
 
 export const VIEW_W = 1280;
@@ -6,123 +6,147 @@ export const VIEW_H = 720;
 export const PANEL_X = 884; // right-hand panel starts here; the maze view is left of it
 export const VIEW_PAD = 26; // breathing room around the maze inside the view
 
-export const STEP_MS = 118; // time to glide one cell
-export const LANTERN_RADIUS = 3.35; // cells of full light with a full lantern
-export const EXPLORE_RADIUS = 3.35; // cells the lantern reveals onto the chart
+export const STEP_MS = 118; // time to glide one cell at walking pace
+export const SPRINT_STEP_MS = 59; // sprint dash: exactly twice walking speed
+export const SENSOR_RADIUS = 3.35; // cells of full sensor sweep at full battery
+export const EXPLORE_RADIUS = 3.35; // cells the sensors log onto the schematic
 
-// Lantern oil: wrong turns cost light. Oil drains per step and per second;
-// flasks on the routes refill it. Empty oil never ends the run — the lantern
-// just shrinks to one cell of light until the next flask.
-export const OIL_MAX = 100;
-export const OIL_PER_STEP = 1.2;
-export const OIL_PER_SECOND = 0.45;
-export const OIL_LOW = 25; // below this the lantern gutters and warns
-export const FLASK_REFILL = 55;
-export const FLASK_ROUTE_GAP = 26; // a flask at least this often on the true route
+// Battery charge: wrong turns cost power. Charge drains per step and per
+export const BATTERY_MAX = 100;
+export const BATTERY_PER_STEP = 1.2;
+export const BATTERY_PER_SECOND = 0.45;
+export const BATTERY_LOW = 25; // below this the sensors gutter and warn
+export const CHARGE_REFILL = 55;
+export const CHARGE_ROUTE_GAP = 26; // a charge cell at least this often on the true route
 
-// The shade hunts from level 3, one cell per two keeper steps — slower than
-// the keeper, so a calm route always outruns it. A touch costs 10 seconds
-// and knocks the keeper back to the last lit torch.
-export const SHADE_FROM_LEVEL = 2; // zero-based: level 3
-export const SHADE_TOUCH_PENALTY = 10;
-export const URCHIN_PENALTY = 5;
+// Sprint dash: hold Shift (or double-tap a direction) for 2x speed while
+// stamina lasts. Stamina refills while walking or standing still.
+export const STAMINA_MAX = 100;
+export const STAMINA_DRAIN_PER_SECOND = 34;
+export const STAMINA_REGEN_PER_SECOND = 22;
 
-// Tide gates from level 4: marked corridors flood and drain on a step
-// counter. Flooded cells cannot be entered; every tide cell keeps an
-// alternate route, so the vault can never seal shut.
-export const TIDE_FROM_LEVEL = 3; // zero-based: level 4
-export const TIDE_HALF_PERIOD = 12; // steps dry, then steps flooded
+// The hunter drone chases from level 4, one cell per two runner steps —
+export const HUNTER_TOUCH_PENALTY = 10;
+export const SPIKE_PENALTY = 5;
+
+// Sentry drones patrol fixed routes from level 3 with a vision cone.
+export const SENTRY_TOUCH_PENALTY = 5;
+export const SENTRY_CONE_RANGE = 3; // cells of vision straight ahead
+export const SENTRY_ALARM_STEPS = 7; // runner steps of chase after an alarm
+export const SENTRY_DORMANT_STEPS = 9; // runner steps a caught sentry stays down
+
+// Laser gates from level 4: marked corridors arm and disarm on a step
+export const LASER_HALF_PERIOD = 12; // steps disarmed, then steps armed
 
 export const LEVELS = [
-  { cols: 15, rows: 11, gems: 5, gates: 0, braid: 0.10, torches: 1, urchins: 0, tideCells: 0, shield: false, shade: false },
-  { cols: 19, rows: 13, gems: 6, gates: 1, braid: 0.12, torches: 2, urchins: 3, tideCells: 0, shield: true, shade: false },
-  { cols: 23, rows: 15, gems: 7, gates: 1, braid: 0.14, torches: 3, urchins: 4, tideCells: 0, shield: true, shade: true },
-  { cols: 27, rows: 17, gems: 8, gates: 2, braid: 0.16, torches: 3, urchins: 5, tideCells: 4, shield: true, shade: true },
-  { cols: 31, rows: 19, gems: 9, gates: 2, braid: 0.18, torches: 4, urchins: 6, tideCells: 5, shield: true, shade: true },
+  { cols: 15, rows: 11, shards: 5, gates: 0, braid: 0.10, pads: 1, spikes: 0, laserCells: 0, shield: false, hunter: false, portalPairs: 0, sentries: 0 },
+  { cols: 19, rows: 13, shards: 6, gates: 1, braid: 0.12, pads: 2, spikes: 3, laserCells: 0, shield: true, hunter: false, portalPairs: 2, sentries: 0 },
+  { cols: 23, rows: 15, shards: 7, gates: 1, braid: 0.14, pads: 3, spikes: 4, laserCells: 0, shield: true, hunter: false, portalPairs: 2, sentries: 1 },
+  { cols: 27, rows: 17, shards: 8, gates: 2, braid: 0.16, pads: 3, spikes: 5, laserCells: 4, shield: true, hunter: true, portalPairs: 2, sentries: 1 },
+  { cols: 31, rows: 19, shards: 9, gates: 2, braid: 0.18, pads: 4, spikes: 6, laserCells: 5, shield: true, hunter: true, portalPairs: 2, sentries: 2 },
 ];
 
-// Five sunken vaults, one palette each, so every level reads at a glance
-// and no two screenshots look alike. Floors stay bright enough to read
-// when the judge shrinks them; the exit green never changes.
+// Five mainframe sectors, one neon palette each on dark navy, so every
 export const THEMES = [
   {
-    name: 'Moss Vault',
-    bgDeep: '#16241a', floorA: '#46704f', floorB: '#3a5f42',
-    wallFace: '#7fae82', wallTop: '#b5d9a8', wallShadow: '#1c2e20',
-    accent: '#9fe870', dust: '#cfe8b8',
+    name: 'Boot Sector',
+    bgDeep: '#050b1c', floorA: '#0d1b36', floorB: '#0a162c',
+    wallFace: '#123a5e', wallTop: '#22d3ee', wallShadow: '#061224',
+    accent: '#22d3ee', accentSoft: '#a5f3fc', dust: '#67e8f9',
   },
   {
-    name: 'Ember Vault',
-    bgDeep: '#241610', floorA: '#6e4630', floorB: '#5d3a28',
-    wallFace: '#b07a50', wallTop: '#e5ad68', wallShadow: '#2e1c12',
-    accent: '#ffb347', dust: '#f2c99a',
+    name: 'Cache Vault',
+    bgDeep: '#16071f', floorA: '#2a1038', floorB: '#220c30',
+    wallFace: '#4c1d5e', wallTop: '#e879f9', wallShadow: '#180826',
+    accent: '#f471b5', accentSoft: '#fbcfe8', dust: '#f0abfc',
   },
   {
-    name: 'Gold Vault',
-    bgDeep: '#221c0c', floorA: '#6e6030', floorB: '#5d5026',
-    wallFace: '#b59d58', wallTop: '#ecca74', wallShadow: '#2c2410',
-    accent: '#ffd94d', dust: '#f2dfa0',
+    name: 'Firewall Deep',
+    bgDeep: '#0a1a05', floorA: '#16290c', floorB: '#12220a',
+    wallFace: '#2e4d14', wallTop: '#a3e635', wallShadow: '#0c1a05',
+    accent: '#a3e635', accentSoft: '#d9f99d', dust: '#bef264',
   },
   {
-    name: 'Tide Vault',
-    bgDeep: '#0e2230', floorA: '#356278', floorB: '#2b5266',
-    wallFace: '#5d96b2', wallTop: '#8fd0e6', wallShadow: '#142c3a',
-    accent: '#4dd8ff', dust: '#a8ddef',
+    name: 'Kernel Core',
+    bgDeep: '#1c1204', floorA: '#33200a', floorB: '#2a1a08',
+    wallFace: '#5e3c10', wallTop: '#fbbf24', wallShadow: '#1e1204',
+    accent: '#fbbf24', accentSoft: '#fde68a', dust: '#fcd34d',
   },
   {
-    name: 'Deep Vault',
-    bgDeep: '#1c1636', floorA: '#524a78', floorB: '#463e66',
-    wallFace: '#8a7ac0', wallTop: '#c0b0ea', wallShadow: '#201842',
-    accent: '#c4a3ff', dust: '#d3c4f2',
+    name: 'Overclock Heart',
+    bgDeep: '#120826', floorA: '#221040', floorB: '#1c0d36',
+    wallFace: '#3d1e6e', wallTop: '#a78bfa', wallShadow: '#140a2c',
+    accent: '#a78bfa', accentSoft: '#ddd6fe', dust: '#c4b5fd',
   },
 ];
 
 export const PALETTE = {
-  bgDeep: '#0b0e17',
-  bgPanel: '#131a2e',
-  panelEdge: '#33456e',
-  ink: '#eef2ff',
-  inkDim: '#aebedd',
-  amber: '#ffb347',
-  amberSoft: '#ffd28a',
-  exit: '#52ffa8',
-  exitCore: '#d8ffe9',
-  gem: '#4dd8ff',
-  gemAlt: '#ff7ad9',
-  key: '#ffd94d',
-  gate: '#ff7847',
-  danger: '#ff5d6c',
-  good: '#7dff9a',
-  // Parchment chart inks.
-  paper: '#e9d6a4',
-  paperDark: '#d9c084',
-  paperInk: '#4a3418',
-  paperRoute: '#8a5a1e',
-  paperExit: '#c22e2e',
+  bgDeep: '#050914',
+  bgPanel: '#0a1226',
+  panelEdge: '#1e3a5f',
+  ink: '#eaf6ff',
+  inkDim: '#9db8d9',
+  amber: '#fbbf24',
+  amberSoft: '#fde68a',
+  exit: '#34ffa3',
+  exitCore: '#d9ffe9',
+  shard: '#22d3ee',
+  shardAlt: '#f471b5',
+  key: '#fde047',
+  gate: '#fb7185',
+  danger: '#ff4d6d',
+  good: '#4ade80',
+  // Schematic map inks: dark panel, cyan traces, bright walked route.
+  mapBg: '#06101f',
+  mapTrace: '#155e75',
+  mapWall: '#22d3ee',
+  mapRoute: '#f0fdff',
+  mapExit: '#34ffa3',
   // Hazards and tools.
-  oil: '#ffb347',
-  oilLow: '#ff5d6c',
-  shade: '#8a6aff',
-  shadeCore: '#241a3d',
-  urchin: '#2b2438',
-  tide: '#3d9bd6',
-  shield: '#7ad9ff',
-  torchFlame: '#ff9a3d',
+  battery: '#fbbf24',
+  batteryLow: '#ff4d6d',
+  stamina: '#34d399',
+  hunter: '#ff4d6d',
+  hunterCore: '#2b0a14',
+  sentry: '#fb923c',
+  sentryCone: 'rgba(251,146,60,0.20)',
+  sentryConeAlarm: 'rgba(255,77,109,0.30)',
+  spike: '#94a3b8',
+  laser: '#ff2e63',
+  shield: '#38bdf8',
+  pad: '#fbbf24',
+  portalA: '#22d3ee',
+  portalB: '#f471b5',
 };
 
-export const GEM_SCORE = 25;
+export const SHARD_SCORE = 25;
 export const KEY_SCORE = 40;
 export const EXIT_SCORE = 100;
-export const TORCH_SCORE = 15;
-export const FLASK_SCORE = 10;
+export const PAD_SCORE = 15;
+export const CHARGE_SCORE = 10;
+export const PORTAL_BONUS_PER_USE = 15;
+export const PORTAL_BONUS_CAP = 45;
+export const NO_HIT_BONUS = 40;
 
-// Escape grade: a stamp earned from steps against par, gems gathered and
-// time against a par-clock. One number, four letters, shown big at the end.
-export function escapeGrade(steps, par, gemsGot, gemsTotal, seconds) {
+// Score breakdown for the clear screen: every point itemized so the
+export function scoreBreakdown(run) {
+  const base = EXIT_SCORE + run.keysGot * KEY_SCORE + run.padsLit * PAD_SCORE + run.chargeGot * CHARGE_SCORE;
+  const shards = run.shardsGot * SHARD_SCORE;
+  const parClock = run.par * 0.5 + 12;
+  const timeBonus = Math.max(0, Math.min(150, Math.round((parClock - run.seconds) * 3)));
+  const parBonus = run.steps <= run.par ? 50 : run.steps <= Math.ceil(run.par * 1.15) ? 25 : 0;
+  const noHitBonus = run.hits === 0 ? NO_HIT_BONUS : 0;
+  const portalBonus = Math.min(PORTAL_BONUS_CAP, run.portalUses * PORTAL_BONUS_PER_USE);
+  const total = base + shards + timeBonus + parBonus + noHitBonus + portalBonus;
+  return { base, shards, timeBonus, parBonus, noHitBonus, portalBonus, total };
+}
+
+// Escape grade: a stamp earned from steps against par, shards gathered
+export function escapeGrade(steps, par, shardsGot, shardsTotal, seconds) {
   const stepRatio = par / Math.max(1, steps);
-  const gemRatio = gemsTotal > 0 ? gemsGot / gemsTotal : 1;
+  const shardRatio = shardsTotal > 0 ? shardsGot / shardsTotal : 1;
   const timeRatio = Math.min(1, (par * 0.5 + 12) / Math.max(1, seconds));
-  const score = stepRatio * 0.55 + gemRatio * 0.25 + timeRatio * 0.2;
+  const score = stepRatio * 0.55 + shardRatio * 0.25 + timeRatio * 0.2;
   if (score >= 0.85) return 'S';
   if (score >= 0.68) return 'A';
   if (score >= 0.5) return 'B';
