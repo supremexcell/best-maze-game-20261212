@@ -1,8 +1,4 @@
 // Procedural WebAudio sound for NEON CIRCUIT. No audio files: every
-// blip is a short synth oscillator or noise burst shaped by an
-// envelope — square-wave chirps for pickups, a zap for portals, an
-// alarm sting for sentries — and the ambient music is a slow detuned
-// synth pad, a mainframe hum that starts on first input, toggles with M.
 
 let ctx = null;
 let master = null;
@@ -59,10 +55,6 @@ function noiseBurst(dur, gain, filterFreq) {
   src.start(t0);
 }
 
-// --- Ambient pad music -----------------------------------------------------
-// A slow four-chord drift (Am – F – C – G) voiced as soft triangle pads.
-// Each chord fades in over two seconds and out over the next; the loop
-// schedules one chord at a time so stopping is clean.
 
 const PAD_CHORDS = [
   [110.0, 164.8, 261.6, 329.6],
