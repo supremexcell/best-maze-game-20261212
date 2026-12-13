@@ -1,14 +1,15 @@
-// NEON CIRCUIT (v3) — make.fun hand-in program (Node 22, standard library only).
+// NEON CIRCUIT (v4) — make.fun hand-in program (Node 22, standard library only).
 //
 // The entry is the game/ folder beside this file: plain static files a
 // desktop browser loads offline. This program copies game/ and screenshots/
 // into the output directory (/output in the grader, MAKEFUN_OUTPUT_DIR
 // elsewhere) and writes dossier.json there with the vendored make.fun
-// library, so the judge reads exactly what the scorer rebuilds. v3 rethemed
-// the game to a neon mainframe escape — paired portals, patrolling sentry
-// drones with vision cones, a sprint dash on stamina, laser gates, a help
-// card, accessibility toggles and an itemized score breakdown; the hand-in
-// is unchanged in shape — the same copies, the same caps, the same refusal
+// library, so the judge reads exactly what the scorer rebuilds. v4 adds
+// endless Overdrive sectors past the campaign, three difficulty presets
+// with score multipliers, ten achievements with toasts and a trophy
+// panel, and a daily seed sector, on top of v3's portals, sentry drones,
+// sprint dash, laser gates and itemized score breakdown; the hand-in is
+// unchanged in shape — the same copies, the same caps, the same refusal
 // behaviour.
 //
 // Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
