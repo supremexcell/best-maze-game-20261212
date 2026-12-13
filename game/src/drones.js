@@ -8,7 +8,6 @@ import { findPath, neighbours, cellKey, DIRS } from './maze.js';
 
 export const HUNTER_DORMANT_STEPS = 12; // runner steps of quiet after a touch
 
-// Cells a lit charge pad keeps drones out of: every lit pad and the
 function padBarred(maze, runner, blocked) {
   const barred = new Set(blocked);
   for (const pad of maze.pads || []) {
@@ -20,7 +19,6 @@ function padBarred(maze, runner, blocked) {
   return barred;
 }
 
-// A drone shares the runner's cell: in a corridor the runner can slip
 function slipAside(maze, drone, runner, blocked) {
   const barred = padBarred(maze, runner, blocked);
   const candidates = neighbours(maze, drone.x, drone.y, barred)
@@ -42,7 +40,6 @@ function slipAside(maze, drone, runner, blocked) {
   return true;
 }
 
-// --- Hunter drone ----------------------------------------------------------
 
 export function createHunter(maze) {
   const spawn = maze.hunterSpawn || { x: maze.exit.x, y: maze.exit.y };
@@ -69,14 +66,12 @@ export function resetHunterToSpawn(hunter, dormantSteps) {
   hunter.dormantSteps = dormantSteps ?? HUNTER_DORMANT_STEPS;
 }
 
-// One runner step of hunter time: dormancy and touch-grace tick down.
 export function tickHunterTimers(hunter) {
   if (!hunter || !hunter.active) return;
   if (hunter.dormantSteps > 0) hunter.dormantSteps--;
   if (hunter.graceSteps > 0) hunter.graceSteps--;
 }
 
-// Advance the hunter one cell along its shortest path to the runner.
 export function stepHunterTowardRunner(maze, hunter, runner, blocked) {
   if (!hunter.active || hunter.dormantSteps > 0) return false;
   const path = findPath(maze, { x: hunter.x, y: hunter.y }, runner, padBarred(maze, runner, blocked));
@@ -96,20 +91,16 @@ export function hunterTouchesRunner(hunter, runner) {
   return hunter.active && hunter.graceSteps <= 0 && hunter.x === runner.x && hunter.y === runner.y;
 }
 
-// The runner steps onto the hunter's cell. Returns 'slipped', 'touch'
-// or 'none' (no encounter this step).
 export function resolveHunterEncounter(maze, hunter, runner, blocked) {
   if (!hunterTouchesRunner(hunter, runner)) return 'none';
   return slipAside(maze, hunter, runner, blocked) ? 'slipped' : 'touch';
 }
 
-// What a hunter touch costs: the shield absorbs one touch whole (and
 export function hunterTouchOutcome(hasShield) {
   if (hasShield) return { penalty: 0, knockback: false, shieldSpent: true };
   return { penalty: HUNTER_TOUCH_PENALTY, knockback: true, shieldSpent: false };
 }
 
-// --- Sentry drones ---------------------------------------------------------
 
 export function createSentries(maze) {
   return (maze.sentryPatrols || []).map((patrol) => {
@@ -140,8 +131,6 @@ function sentryFaceNext(sentry) {
   sentry.facing = { dx: Math.sign(next.x - sentry.x), dy: Math.sign(next.y - sentry.y) };
 }
 
-// One patrol step: walk the fixed route back and forth, facing the
-// way it is about to move. Called every second runner step.
 export function stepSentryPatrol(sentry) {
   if (sentry.mode !== 'patrol') return false;
   let nextIdx = sentry.idx + sentry.dir;
@@ -157,7 +146,6 @@ export function stepSentryPatrol(sentry) {
   return true;
 }
 
-// The sentry's vision cone: cells straight ahead up to SENTRY_CONE_RANGE,
 export function sentryConeCells(maze, sentry) {
   const cells = [];
   const { dx, dy } = sentry.facing;
@@ -191,8 +179,6 @@ export function sentrySeesRunner(maze, sentry, runner) {
   return sentryConeCells(maze, sentry).some((c) => c.x === runner.x && c.y === runner.y);
 }
 
-// One runner step of sentry time: alarm and dormancy tick down; an
-// expired alarm sends the sentry back to its patrol route.
 export function tickSentryTimers(sentry) {
   if (sentry.graceSteps > 0) sentry.graceSteps--;
   if (sentry.mode === 'dormant') {
@@ -213,7 +199,6 @@ export function raiseSentryAlarm(sentry) {
   sentry.stepsSinceMove = 0;
 }
 
-// Back to the nearest patrol cell, facing along the route again.
 export function returnToPatrol(sentry) {
   let best = 0;
   let bestDist = Infinity;
@@ -232,8 +217,6 @@ export function returnToPatrol(sentry) {
   sentryFaceNext(sentry);
 }
 
-// One alarm-chase step toward the runner (every second runner step,
-// same fairness as the hunter: pads repel, slip-past applies).
 export function stepSentryChase(maze, sentry, runner, blocked) {
   if (sentry.mode !== 'alarm') return false;
   const path = findPath(maze, { x: sentry.x, y: sentry.y }, runner, padBarred(maze, runner, blocked));
@@ -253,7 +236,6 @@ export function resolveSentryEncounter(maze, sentry, runner, blocked) {
   return slipAside(maze, sentry, runner, blocked) ? 'slipped' : 'touch';
 }
 
-// What a sentry catch costs: the shield absorbs it whole; unshielded,
 export function sentryTouchOutcome(hasShield) {
   if (hasShield) return { penalty: 0, knockback: false, shieldSpent: true };
   return { penalty: SENTRY_TOUCH_PENALTY, knockback: true, shieldSpent: false };
@@ -266,21 +248,17 @@ export function resetSentryAfterTouch(sentry) {
   sentry.graceSteps = 4;
 }
 
-// --- Charge pads -----------------------------------------------------------
 
 export function findPad(maze, x, y) {
   return (maze.pads || []).find((t) => t.x === x && t.y === y) || null;
 }
 
-// Light a charge pad: it becomes the runner's respawn point and
 export function lightPad(pad) {
   if (!pad || pad.lit) return false;
   pad.lit = true;
   return true;
 }
 
-// Where a knocked-back runner wakes: the last lit pad, else the start.
-// Pads sit on the true route, so the wake point is always reachable.
 export function respawnPoint(maze, lastLitPad) {
   if (lastLitPad) return { x: lastLitPad.x, y: lastLitPad.y };
   return { x: maze.start.x, y: maze.start.y };
