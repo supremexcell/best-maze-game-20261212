@@ -1,5 +1,4 @@
 // Seeded randomness for Lantern Deep: a mulberry32 generator plus a small
-// value-noise field used to shade stone so no two walls look alike.
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -31,8 +30,6 @@ export function shuffle(rng, list) {
   return out;
 }
 
-// Smooth value noise in [-1, 1]. The lattice is hashed from the seed, so a
-// maze shades the same way on every load and every screenshot.
 export function makeNoise2D(seed) {
   const lattice = (ix, iy) => {
     let h = (ix * 374761393 + iy * 668265263 + seed * 974634211) | 0;
