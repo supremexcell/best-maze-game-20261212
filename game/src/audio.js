@@ -1,7 +1,8 @@
-// Procedural WebAudio sound for EMBERWAKE. No audio files: every blip is
-// a short oscillator or noise burst shaped by an envelope, and the ambient
-// pad music is two detuned oscillators per chord through a slow filter —
-// a sunken vault hum that starts on first input and toggles with M.
+// Procedural WebAudio sound for NEON CIRCUIT. No audio files: every
+// blip is a short synth oscillator or noise burst shaped by an
+// envelope — square-wave chirps for pickups, a zap for portals, an
+// alarm sting for sentries — and the ambient music is a slow detuned
+// synth pad, a mainframe hum that starts on first input, toggles with M.
 
 let ctx = null;
 let master = null;
@@ -148,9 +149,9 @@ export const sfx = {
     tone(110, 0.12, 'sine', 0.5, 60);
     noiseBurst(0.08, 0.22, 500);
   },
-  gem() {
-    tone(880, 0.12, 'sine', 0.4);
-    tone(1318, 0.18, 'sine', 0.35, null, 0.06);
+  shard() {
+    tone(880, 0.1, 'square', 0.22);
+    tone(1318, 0.16, 'square', 0.18, null, 0.05);
   },
   key() {
     tone(660, 0.1, 'triangle', 0.45);
@@ -174,12 +175,12 @@ export const sfx = {
     tone(392, 0.12, 'triangle', 0.35);
     tone(587, 0.18, 'triangle', 0.35, null, 0.08);
   },
-  flask() {
+  charge() {
     tone(520, 0.1, 'sine', 0.35, 780);
     tone(1040, 0.16, 'sine', 0.28, null, 0.07);
     noiseBurst(0.12, 0.1, 1600);
   },
-  torch() {
+  pad() {
     noiseBurst(0.22, 0.2, 900);
     tone(440, 0.2, 'triangle', 0.3, 660, 0.04);
   },
@@ -191,24 +192,42 @@ export const sfx = {
     tone(900, 0.16, 'sine', 0.4, 240);
     noiseBurst(0.14, 0.25, 2000);
   },
-  urchin() {
+  spike() {
     tone(300, 0.14, 'square', 0.3, 140);
     noiseBurst(0.1, 0.3, 1200);
   },
-  shadeTouch() {
+  hunterTouch() {
     tone(196, 0.4, 'sawtooth', 0.22, 65);
     noiseBurst(0.3, 0.2, 300);
   },
-  shadeNear() {
+  droneNear() {
     tone(233, 0.25, 'sine', 0.16, 220);
   },
-  tide() {
+  laser() {
     noiseBurst(0.5, 0.16, 500);
     tone(174, 0.45, 'sine', 0.14, 130);
   },
-  lowOil() {
+  lowBattery() {
     tone(880, 0.09, 'sine', 0.2);
     tone(880, 0.09, 'sine', 0.2, null, 0.14);
+  },
+  portal() {
+    tone(300, 0.22, 'sine', 0.35, 1400);
+    tone(1500, 0.18, 'sine', 0.2, 500, 0.1);
+    noiseBurst(0.16, 0.12, 2400);
+  },
+  sentryAlarm() {
+    tone(1046, 0.09, 'square', 0.2);
+    tone(1046, 0.09, 'square', 0.2, null, 0.11);
+    tone(784, 0.14, 'square', 0.2, null, 0.22);
+  },
+  sentryCatch() {
+    tone(220, 0.3, 'sawtooth', 0.2, 80);
+    noiseBurst(0.2, 0.2, 900);
+  },
+  dash() {
+    noiseBurst(0.14, 0.1, 3000);
+    tone(600, 0.12, 'sine', 0.12, 900);
   },
   stamp() {
     tone(140, 0.18, 'sine', 0.55, 70);
