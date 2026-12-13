@@ -29,7 +29,6 @@ export function buildMaze(seed, spec) {
   }
   const at = (x, y) => (x < 0 || y < 0 || x >= cols || y >= rows ? null : cells[y][x]);
 
-  // Recursive backtracker, iterative so big mazes cannot overflow the stack.
   const start = { x: 0, y: rows - 1 };
   const exit = { x: cols - 1, y: 0 };
   const stack = [at(start.x, start.y)];
@@ -52,7 +51,6 @@ export function buildMaze(seed, spec) {
     stack.push(next);
   }
 
-  // Braid: open a share of dead ends so the player chooses routes.
   const deadEnds = [];
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
@@ -92,7 +90,6 @@ export function neighbours(maze, x, y, blocked) {
   return out;
 }
 
-// Breadth-first shortest path; also the "par" yardstick for star ratings.
 export function findPath(maze, from, to, blocked) {
   if (from.x === to.x && from.y === to.y) return [{ x: from.x, y: from.y }];
   const prev = new Map();
@@ -122,7 +119,6 @@ export function findPath(maze, from, to, blocked) {
   return null;
 }
 
-// A* for click-to-walk: same graph, guided by Manhattan distance.
 export function findPathAStar(maze, from, to, blocked) {
   const open = [{ x: from.x, y: from.y, g: 0, f: 0 }];
   const cameFrom = new Map();
@@ -177,7 +173,6 @@ function distancesFrom(maze, from, blocked) {
   return dist;
 }
 
-// The route a perfect keeper must walk: start, each key, its gate, then
 export function requiredRoute(maze) {
   const orders = permutations(maze.gates.map((g) => g.id));
   let best = null;
@@ -205,8 +200,6 @@ function routeForGateOrder(maze, order) {
     if (!leg) return false;
     for (let i = 1; i < leg.length; i++) {
       route.push({ x: leg[i].x, y: leg[i].y });
-      // A key walked over on the way to another counts as collected —
-      // par must credit the keeper who pockets it in passing.
       const keyHere = maze.keys.find((k) => k.x === leg[i].x && k.y === leg[i].y);
       if (keyHere) collected.add(keyHere.id);
     }
@@ -238,33 +231,39 @@ function routeForGateOrder(maze, order) {
   return route;
 }
 
-function gatesAlongSolution(maze) {
-  const order = new Map(maze.solution.map((c, i) => [cellKey(c.x, c.y), i]));
-  return maze.gates.slice().sort(
-    (a, b) => (order.get(cellKey(a.x, a.y)) ?? 0) - (order.get(cellKey(b.x, b.y)) ?? 0),
-  );
+export function routeExistsWithBlocked(maze, extraBlocked) {
+  const orders = permutations(maze.gates.map((g) => g.id));
+  return orders.some((order) => routeForOrderBlocked(maze, order, extraBlocked));
 }
 
-// Could a keeper still finish with these extra cells barred (a flooded
-export function routeExistsWithBlocked(maze, extraBlocked) {
+function routeForOrderBlocked(maze, order, extraBlocked) {
   const opened = new Set();
+  const collected = new Set();
   let pos = maze.start;
   const blockedWith = () => {
     const blocked = new Set(extraBlocked);
     for (const g of maze.gates) if (!opened.has(g.id)) blocked.add(cellKey(g.x, g.y));
     return blocked;
   };
-  for (const gate of gatesAlongSolution(maze)) {
-    const key = maze.keys.find((k) => k.id === gate.id);
-    if (!findPath(maze, pos, key, blockedWith())) return false;
-    opened.add(gate.id);
-    if (!findPath(maze, key, gate, blockedWith())) return false;
-    pos = gate;
+  const walk = (leg) => {
+    if (!leg) return false;
+    for (const c of leg) {
+      const keyHere = maze.keys.find((k) => k.x === c.x && k.y === c.y);
+      if (keyHere) collected.add(keyHere.id);
+    }
+    pos = leg[leg.length - 1];
+    return true;
+  };
+  for (const gateId of order) {
+    const gate = maze.gates.find((g) => g.id === gateId);
+    const key = maze.keys.find((k) => k.id === gateId);
+    if (!collected.has(gateId) && !walk(findPath(maze, pos, key, blockedWith()))) return false;
+    opened.add(gateId);
+    if (!walk(findPath(maze, pos, gate, blockedWith()))) return false;
   }
   return !!findPath(maze, pos, maze.exit, blockedWith());
 }
 
-// Gems reward detours (dead ends and far corners). Each gate sits on the
 function placePickups(maze, spec, rng) {
   const { cols, rows, start, exit } = maze;
   const taken = new Set([cellKey(start.x, start.y), cellKey(exit.x, exit.y)]);
@@ -317,8 +316,6 @@ function placePickups(maze, spec, rng) {
     taken.add(cellKey(spot.x, spot.y));
   }
 
-  // The true route (keys, gates, exit) sets par honestly and anchors the
-  // oil and torch guarantees below.
   const route = requiredRoute(maze) || maze.solution;
   maze.route = route;
   maze.par = Math.max(1, route.length - 1);
@@ -333,7 +330,6 @@ function placePickups(maze, spec, rng) {
     return null;
   };
 
-  // Oil chargeCells: one at least every CHARGE_ROUTE_GAP steps of the true
   maze.chargeCells = [];
   for (let idx = CHARGE_ROUTE_GAP; idx < route.length - 2; idx += CHARGE_ROUTE_GAP) {
     const cell = routeCellNear(idx);
@@ -349,8 +345,6 @@ function placePickups(maze, spec, rng) {
     taken.add(cellKey(spot.x, spot.y));
   }
 
-  // Torches: checkpoints spaced along the true route. Stepping on one
-  // lights it — the keeper's respawn point and a small chart reveal.
   maze.pads = [];
   for (let i = 0; i < spec.pads; i++) {
     const idx = Math.floor((route.length * (i + 1)) / (spec.pads + 1));
@@ -360,8 +354,6 @@ function placePickups(maze, spec, rng) {
     taken.add(cellKey(cell.x, cell.y));
   }
 
-  // Bubble shield: one per vault from level 2, tucked on a side route so
-  // fetching it is a real detour decision.
   maze.shieldPickup = null;
   if (spec.shield) {
     const spots = [];
@@ -382,7 +374,6 @@ function placePickups(maze, spec, rng) {
     }
   }
 
-  // Urchin beds: some squarely on the true route (pay 5 seconds, spend
   maze.spikes = [];
   const routeFractions = [0.3, 0.55, 0.8];
   let routeSpikes = 0;
@@ -412,7 +403,6 @@ function placePickups(maze, spec, rng) {
     taken.add(cellKey(cell.x, cell.y));
   }
 
-  // Tide cells: marked corridors near the true route that flood and drain
   maze.laserCells = [];
   if (spec.laserCells > 0) {
     const candidates = [];
@@ -440,7 +430,6 @@ function placePickups(maze, spec, rng) {
     }
   }
 
-  // Paired teleport portals: optional shortcuts, never requirements.
   maze.portals = [];
   if (spec.portalPairs > 0) {
     const gatesBlocked = new Set(maze.gates.map((g) => cellKey(g.x, g.y)));
@@ -495,7 +484,6 @@ function placePickups(maze, spec, rng) {
     }
   }
 
-  // Sentry patrols: fixed back-and-forth routes near the true route, so
   maze.sentryPatrols = [];
   for (let s = 0; s < (spec.sentries || 0); s++) {
     const starts = [];
@@ -535,7 +523,6 @@ function placePickups(maze, spec, rng) {
     }
   }
 
-  // Hunter drone spawn: the far end of the sector from the runner's
   maze.hunterSpawn = null;
   if (spec.hunter) {
     const keyDist = new Map();
@@ -557,15 +544,12 @@ function placePickups(maze, spec, rng) {
   }
 }
 
-// The portal end paired with the one at (x, y), or null. Stepping on a
 export function portalExitFor(maze, x, y) {
   const here = (maze.portals || []).find((p) => p.x === x && p.y === y);
   if (!here) return null;
   return maze.portals.find((p) => p.pair === here.pair && p.end !== here.end) || null;
 }
 
-// True when a full key-to-exit route exists with portals treated as
-// plain floor — the guarantee that portals stay optional.
 export function routeExistsWithoutPortals(maze) {
   return requiredRoute(maze) !== null;
 }
