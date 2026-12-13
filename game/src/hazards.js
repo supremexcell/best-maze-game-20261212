@@ -1,99 +1,104 @@
-// EMBERWAKE hazards and tools: lantern oil, urchin beds, tide gates and
-// the bubble shield. Pure rules over plain state, so the headless playtest
-// can prove every vault stays winnable without a browser.
+// NEON CIRCUIT hazards and tools: battery charge, spike traps, laser
 
 import {
-  OIL_MAX, OIL_PER_STEP, OIL_PER_SECOND, OIL_LOW, FLASK_REFILL,
-  LANTERN_RADIUS, TIDE_HALF_PERIOD, URCHIN_PENALTY,
+  BATTERY_MAX, BATTERY_PER_STEP, BATTERY_PER_SECOND, BATTERY_LOW, CHARGE_REFILL,
+  SENSOR_RADIUS, LASER_HALF_PERIOD, SPIKE_PENALTY,
+  STAMINA_MAX, STAMINA_DRAIN_PER_SECOND, STAMINA_REGEN_PER_SECOND,
 } from './config.js';
 import { clamp } from './random.js';
 
-// --- Lantern oil -----------------------------------------------------------
+// --- Battery charge --------------------------------------------------------
 
-export function freshOil() {
-  return OIL_MAX;
+export function freshBattery() {
+  return BATTERY_MAX;
 }
 
 // One walked cell burns a fixed sip; standing still burns slowly too, so
 // dithering in a dead end is never free.
-export function drainOilForStep(oil) {
-  return clamp(oil - OIL_PER_STEP, 0, OIL_MAX);
+export function drainBatteryForStep(battery) {
+  return clamp(battery - BATTERY_PER_STEP, 0, BATTERY_MAX);
 }
 
-export function drainOilForTime(oil, dt) {
-  return clamp(oil - OIL_PER_SECOND * dt, 0, OIL_MAX);
+export function drainBatteryForTime(battery, dt) {
+  return clamp(battery - BATTERY_PER_SECOND * dt, 0, BATTERY_MAX);
 }
 
-export function refillOil(oil) {
-  return clamp(oil + FLASK_REFILL, 0, OIL_MAX);
+export function refillBattery(battery) {
+  return clamp(battery + CHARGE_REFILL, 0, BATTERY_MAX);
 }
 
-export function oilIsLow(oil) {
-  return oil <= OIL_LOW;
+export function batteryIsLow(battery) {
+  return battery <= BATTERY_LOW;
 }
 
-// Light radius in cells: full lantern at full oil, guttering down to a
-// single cell of light on empty. Empty is playable, never a hard fail.
-export function lanternRadiusForOil(oil) {
-  const frac = clamp(oil / OIL_MAX, 0, 1);
-  return 1 + (LANTERN_RADIUS - 1) * Math.pow(frac, 0.65);
+// Sensor radius in cells: full sweep at full battery, guttering down to
+// a single cell on empty. Empty is playable, never a hard fail.
+export function sensorRadiusForBattery(battery) {
+  const frac = clamp(battery / BATTERY_MAX, 0, 1);
+  return 1 + (SENSOR_RADIUS - 1) * Math.pow(frac, 0.65);
 }
 
-// Simulate the oil model along a walked route: drain per step and per
-// second (at a stated walking pace), refill at flasks the route touches.
-// Returns the lowest oil seen and the oil left at the exit; the playtest
-// asserts the true route never runs dry.
-export function simulateOilOnRoute(route, flasks, secondsPerStep) {
-  const flaskAt = new Set(flasks.map((f) => `${f.x},${f.y}`));
-  let oil = OIL_MAX;
-  let lowest = oil;
+// Simulate the battery model along a walked route: drain per step and
+export function simulateBatteryOnRoute(route, chargeCells, secondsPerStep) {
+  const chargeAt = new Set(chargeCells.map((f) => `${f.x},${f.y}`));
+  let battery = BATTERY_MAX;
+  let lowest = battery;
   for (let i = 1; i < route.length; i++) {
-    oil = drainOilForStep(oil);
-    oil = drainOilForTime(oil, secondsPerStep);
-    lowest = Math.min(lowest, oil);
+    battery = drainBatteryForStep(battery);
+    battery = drainBatteryForTime(battery, secondsPerStep);
+    lowest = Math.min(lowest, battery);
     const cell = route[i];
-    if (flaskAt.has(`${cell.x},${cell.y}`)) oil = refillOil(oil);
+    if (chargeAt.has(`${cell.x},${cell.y}`)) battery = refillBattery(battery);
   }
-  return { lowest, endOil: oil, completes: lowest > 0 };
+  return { lowest, endBattery: battery, completes: lowest > 0 };
 }
 
-// --- Tide gates ------------------------------------------------------------
+// --- Sprint stamina --------------------------------------------------------
 
-// Tide state is a pure function of the step counter: dry for a stretch,
-// flooded for a stretch. The HUD counts down to the next turn of the tide.
-export function tideFlooded(steps) {
-  return Math.floor(steps / TIDE_HALF_PERIOD) % 2 === 1;
+// Sprinting drains stamina; walking or standing refills it. Sprint is
+export function tickStamina(stamina, sprinting, dt) {
+  if (sprinting) return clamp(stamina - STAMINA_DRAIN_PER_SECOND * dt, 0, STAMINA_MAX);
+  return clamp(stamina + STAMINA_REGEN_PER_SECOND * dt, 0, STAMINA_MAX);
 }
 
-export function stepsToTideChange(steps) {
-  return TIDE_HALF_PERIOD - (steps % TIDE_HALF_PERIOD);
+export function canSprint(stamina) {
+  return stamina > 1;
 }
 
-// Cells the tide currently bars. Flooded tide cells join the blocked set
-// for movement and pathfinding; placement guarantees an alternate route.
-export function floodedCells(maze, steps) {
+// --- Laser gates -----------------------------------------------------------
+
+// Laser state is a pure function of the step counter: disarmed for a
+// stretch, armed for a stretch. The HUD counts down to the next flip.
+export function laserArmed(steps) {
+  return Math.floor(steps / LASER_HALF_PERIOD) % 2 === 1;
+}
+
+export function stepsToLaserChange(steps) {
+  return LASER_HALF_PERIOD - (steps % LASER_HALF_PERIOD);
+}
+
+// Cells the lasers currently bar. Armed laser cells join the blocked
+export function armedLaserCells(maze, steps) {
   const blocked = new Set();
-  if (!tideFlooded(steps)) return blocked;
-  for (const cell of maze.tideCells || []) blocked.add(`${cell.x},${cell.y}`);
+  if (!laserArmed(steps)) return blocked;
+  for (const cell of maze.laserCells || []) blocked.add(`${cell.x},${cell.y}`);
   return blocked;
 }
 
-// --- Urchin beds and the bubble shield -------------------------------------
+// --- Spike traps and the shield cell ---------------------------------------
 
-// Stepping on an urchin bed: the shield pops it harmlessly, otherwise the
-// keeper pays 5 seconds and bounces back a cell. Either way the bed is
-// crushed, so a corridor can always be forced at a price — never sealed.
-export function urchinOutcome(hasShield) {
+// Stepping on a spike trap: the shield cell pops it harmlessly,
+export function spikeOutcome(hasShield) {
   if (hasShield) return { penalty: 0, bounceBack: false, shieldSpent: true };
-  return { penalty: URCHIN_PENALTY, bounceBack: true, shieldSpent: false };
+  return { penalty: SPIKE_PENALTY, bounceBack: true, shieldSpent: false };
 }
 
-export function findUrchin(maze, x, y) {
-  return (maze.urchins || []).find((u) => u.x === x && u.y === y && !u.crushed) || null;
+export function findSpike(maze, x, y) {
+  return (maze.spikes || []).find((s) => s.x === x && s.y === y && !s.spent) || null;
 }
 
-export function findFlask(maze, x, y) {
-  return (maze.flasks || []).find((f) => f.x === x && f.y === y && !f.taken) || null;
+export function findChargeCell(maze, x, y) {
+  return (maze.chargeCells || []).find((f) => f.x === x && f.y === y && !f.taken) || null;
 }
 
 export function findShieldPickup(maze, x, y) {
