@@ -1,9 +1,11 @@
-// NEON CIRCUIT — boot, game state, input and the main loop.
+// NEON CIRCUIT v4 — boot, game state, input and the main loop.
 
 import {
   LEVELS, STEP_MS, SPRINT_STEP_MS, SHARD_SCORE, KEY_SCORE, PAD_SCORE,
   CHARGE_SCORE, BATTERY_LOW, escapeGrade, scoreBreakdown, levelSeed,
+  DIFFICULTIES, applyDifficulty, overdriveSpec, overdriveDrain, DAILY_SPEC,
 } from './config.js';
+import { createAchievementState, checkAchievements, dailySeedFor, todayUTC } from './modes.js';
 import { buildMaze, findPath, findPathAStar, neighbours, cellKey, DIRS, portalExitFor } from './maze.js';
 import { makeNoise2D, clamp, lerp } from './random.js';
 import { ensureAudio, sfx, startMusic, toggleMusic } from './audio.js';
@@ -25,6 +27,7 @@ import {
 import {
   computeLayout, cameraFor, drawWorld, drawPanel, drawTitleOverlay,
   drawHelpOverlay, drawCompleteOverlay, drawPausedOverlay,
+  drawAchievementsPanel, drawToasts, drawGameOverOverlay,
 } from './render.js';
 
 const canvas = document.getElementById('game');
@@ -37,7 +40,29 @@ const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-
 
 const game = {
   state: 'title',
-  level: 0,
+  level: 0, // theme index 0-4; sector is the real progress number
+  sector: 1,
+  mode: 'campaign', // campaign | overdrive | daily
+  modeSel: 'campaign', // title-screen selection
+  diffIndex: 1, // STANDARD by default — the v3 tuning
+  diff: DIFFICULTIES[1],
+  mult: DIFFICULTIES[1].mult,
+  drainScale: 1,
+  laserHalf: DIFFICULTIES[1].laserHalf,
+  droneEvery: DIFFICULTIES[1].droneEvery,
+  alarmEvery: DIFFICULTIES[1].alarmEvery,
+  sectorsCleared: 0,
+  overdriveCleared: 0,
+  bestOverdrive: 0,
+  runPortalUses: 0,
+  sessionSteps: 0,
+  alarms: 0,
+  achievements: createAchievementState(),
+  lastUnlocked: [],
+  toasts: [],
+  achPanel: false,
+  titleZones: [],
+  dailyDate: todayUTC(),
   maze: null,
   layout: null,
   cam: { ox: 0, oy: 0 },
@@ -94,9 +119,8 @@ function say(text) {
   if (statusEl) statusEl.textContent = text; // aria-live announcer
 }
 
-// Cells barred right now: shut firewalls and armed laser gates.
 function blockedSet() {
-  const blocked = armedLaserCells(game.maze, game.steps);
+  const blocked = armedLaserCells(game.maze, game.steps, game.laserHalf);
   for (const gate of game.maze.gates) {
     if (!gate.open) blocked.add(cellKey(gate.x, gate.y));
   }
@@ -113,11 +137,20 @@ function reveal(cx, cy, radius) {
   }
 }
 
-function startLevel(index, keepScore) {
-  game.level = index;
-  const spec = LEVELS[index];
-  game.maze = buildMaze(levelSeed(BASE_SEED, index), spec);
-  game.noise = makeNoise2D(levelSeed(BASE_SEED, index) ^ 0x5eed);
+function startSector(sector, opts = {}) {
+  game.sector = sector;
+  game.level = (sector - 1) % LEVELS.length;
+  game.diff = DIFFICULTIES[game.diffIndex];
+  game.mult = game.diff.mult;
+  game.laserHalf = game.diff.laserHalf;
+  game.droneEvery = game.diff.droneEvery;
+  game.alarmEvery = game.diff.alarmEvery;
+  game.drainScale = game.diff.battery * (game.mode === 'overdrive' ? overdriveDrain(sector) : 1);
+  const baseSpec = opts.spec || (sector <= LEVELS.length ? LEVELS[sector - 1] : overdriveSpec(sector));
+  const spec = applyDifficulty(baseSpec, game.diff);
+  const seed = opts.seed ?? levelSeed(BASE_SEED, sector - 1);
+  game.maze = buildMaze(seed, spec);
+  game.noise = makeNoise2D(seed ^ 0x5eed);
   game.layout = computeLayout(game.maze);
   const s = game.maze.start;
   game.player = { x: s.x, y: s.y, fx: s.x, fy: s.y, fromX: s.x, fromY: s.y, toX: s.x, toY: s.y, t: 1, moving: false, face: 1, dirX: 1, dirY: 0, squash: 0 };
@@ -127,7 +160,7 @@ function startLevel(index, keepScore) {
   game.trail = [{ x: s.x, y: s.y }];
   game.footprints = [];
   game.battery = freshBattery();
-  game.sensorRadius = sensorRadiusForBattery(game.battery);
+  game.sensorRadius = sensorRadiusForBattery(game.battery, game.diff.sensor);
   game.stamina = 100;
   game.sprinting = false;
   game.sprintLatch = false;
@@ -151,13 +184,63 @@ function startLevel(index, keepScore) {
   game.chargeGot = 0;
   game.hits = 0;
   game.portalUses = 0;
+  game.alarms = 0;
+  game.lastUnlocked = [];
   game.breakdown = null;
-  if (!keepScore) game.score = 0;
+  game.score = 0;
   game.cam = cameraFor(game.maze, game.layout, { x: s.x + 0.5, y: s.y + 0.5 });
   updateGradePreview();
 }
 
-// The live grade is a projection, not a snapshot: steps already walked
+function startLevel(index) {
+  startSector(index + 1);
+}
+
+function startRun(mode) {
+  game.mode = mode;
+  game.totalScore = 0;
+  game.runPortalUses = 0;
+  game.overdriveCleared = 0;
+  if (mode === 'overdrive') startSector(6);
+  else if (mode === 'daily') {
+    game.dailyDate = todayUTC();
+    startSector(3, { spec: DAILY_SPEC, seed: dailySeedFor(game.dailyDate) });
+  } else startSector(1);
+  game.state = 'playing';
+  sfx.start();
+  say(mode === 'overdrive' ? 'OVERDRIVE sector 6. Battery empty ends the run!'
+    : mode === 'daily' ? `Daily seed ${game.dailyDate} — same maze for everyone today.`
+      : 'Follow the green glow. Your schematic traces as you scan.');
+}
+
+function awardAchievements(stats) {
+  const fresh = checkAchievements(game.achievements, stats);
+  for (const ach of fresh) {
+    game.toasts.push({ name: ach.name, desc: ach.desc, t: 3.6 });
+    sfx.stamp();
+    say(`Achievement unlocked: ${ach.name}!`);
+  }
+  return fresh;
+}
+
+function runStats(cleared) {
+  return {
+    cleared,
+    grade: game.lastGrade,
+    steps: game.steps,
+    par: game.maze.par,
+    portalUsesRun: game.runPortalUses,
+    alarms: game.alarms,
+    shardsGot: game.shardsGot,
+    shardsTotal: game.maze.shards.length,
+    overdriveDepth: game.mode === 'overdrive' ? game.overdriveCleared + (cleared ? 1 : 0) : 0,
+    totalSteps: game.sessionSteps,
+    battery: game.battery,
+    mapPct: game.explored.size / (game.maze.cols * game.maze.rows),
+    sectorsCleared: game.sectorsCleared + (cleared ? 1 : 0),
+  };
+}
+
 function updateGradePreview() {
   if (!game.maze) return;
   let remaining = 0;
@@ -165,7 +248,7 @@ function updateGradePreview() {
   const opened = new Set(game.maze.gates.filter((g) => g.open).map((g) => g.id));
   let keysInHand = game.keysHeld;
   const shutExcept = (passId) => {
-    const blocked = armedLaserCells(game.maze, game.steps);
+    const blocked = armedLaserCells(game.maze, game.steps, game.laserHalf);
     for (const g of game.maze.gates) {
       if (!opened.has(g.id) && g.id !== passId) blocked.add(cellKey(g.x, g.y));
     }
@@ -224,7 +307,7 @@ function tryStep(dir) {
     bumpFeedback();
     return false;
   }
-  if (armedLaserCells(game.maze, game.steps).has(cellKey(nx, ny))) {
+  if (armedLaserCells(game.maze, game.steps, game.laserHalf).has(cellKey(nx, ny))) {
     bumpFeedback('Lasers armed that way — wait for the disarm.');
     return false;
   }
@@ -292,8 +375,10 @@ function arrive() {
     if (game.footprints.length > 90) game.footprints.shift();
   }
   if (!portalExitFor(game.maze, p.x, p.y)) game.portalLock = false;
-  game.battery = drainBatteryForStep(game.battery);
-  game.sensorRadius = sensorRadiusForBattery(game.battery);
+  game.battery = drainBatteryForStep(game.battery, game.drainScale);
+  game.sensorRadius = sensorRadiusForBattery(game.battery, game.diff.sensor);
+  game.sessionSteps++;
+  if (game.sessionSteps % 25 === 0) awardAchievements(runStats(false));
   reveal(p.x, p.y, game.sensorRadius);
   const feet = cellCenterPx(p.x, p.y);
   game.juice.dust(feet.x, feet.y + game.layout.tile * 0.32);
@@ -314,7 +399,7 @@ function collectPickups() {
   if (shard) {
     shard.taken = true;
     game.shardsGot++;
-    game.score += SHARD_SCORE;
+    game.score += Math.round(SHARD_SCORE * game.mult);
     game.juice.burst(c.x, c.y, { count: 16, color: shard.hue === 0 ? '#22d3ee' : '#f471b5', speed: 110 });
     const recent = game.trail.slice(-7).map((t) => cellCenterPx(t.x, t.y));
     game.juice.sparkleTrail(recent, shard.hue === 0 ? '#22d3ee' : '#f471b5');
@@ -327,7 +412,7 @@ function collectPickups() {
     key.taken = true;
     game.keysGot++;
     game.keysHeld++;
-    game.score += KEY_SCORE;
+    game.score += Math.round(KEY_SCORE * game.mult);
     game.juice.burst(c.x, c.y, { count: 18, color: '#fde047', speed: 120 });
     game.juice.floatText(c.x, c.y - 16, `+${KEY_SCORE} KEY`, '#fde047');
     sfx.key();
@@ -338,8 +423,8 @@ function collectPickups() {
     charge.taken = true;
     game.chargeGot++;
     game.battery = refillBattery(game.battery);
-    game.sensorRadius = sensorRadiusForBattery(game.battery);
-    game.score += CHARGE_SCORE;
+    game.sensorRadius = sensorRadiusForBattery(game.battery, game.diff.sensor);
+    game.score += Math.round(CHARGE_SCORE * game.mult);
     game.juice.burst(c.x, c.y, { count: 14, color: '#fbbf24', speed: 90 });
     game.juice.floatText(c.x, c.y - 16, '+CHARGE', '#fbbf24');
     sfx.charge();
@@ -358,7 +443,7 @@ function collectPickups() {
   if (pad && lightPad(pad)) {
     game.lastPad = pad;
     game.padsLit++;
-    game.score += PAD_SCORE;
+    game.score += Math.round(PAD_SCORE * game.mult);
     reveal(pad.x, pad.y, 2.6);
     game.juice.burst(c.x, c.y - 8, { count: 16, color: '#fbbf24', speed: 100 });
     game.juice.floatText(c.x, c.y - 20, `+${PAD_SCORE} PAD LIT`, '#fbbf24');
@@ -387,12 +472,12 @@ function collectPickups() {
       return;
     }
   }
-  // Portals: step on a ring, exit its twin. The lock stops the exit
-  // ring from bouncing the runner straight back until they step off.
   const portalExit = portalExitFor(game.maze, p.x, p.y);
   if (portalExit && !game.portalLock) {
     game.portalLock = true;
     game.portalUses++;
+    game.runPortalUses++;
+    awardAchievements(runStats(false));
     const exitPx = cellCenterPx(portalExit.x, portalExit.y);
     game.juice.ring(c.x, c.y, '#22d3ee');
     game.juice.ring(exitPx.x, exitPx.y, '#f471b5');
@@ -407,7 +492,7 @@ function collectPickups() {
 }
 
 function turnLasersIfNeeded() {
-  const armed = laserArmed(game.steps);
+  const armed = laserArmed(game.steps, game.laserHalf);
   if (armed === game.laserWasArmed) return;
   game.laserWasArmed = armed;
   if (game.maze.laserCells.length === 0) return;
@@ -416,7 +501,6 @@ function turnLasersIfNeeded() {
   say(armed ? 'Laser gates armed. Re-route or wait.' : 'Lasers disarmed. The corridors open.');
 }
 
-// Drones move one cell per two runner steps. If the runner steps onto
 function huntDrones() {
   huntHunter();
   if (game.state !== 'playing') return;
@@ -444,7 +528,7 @@ function huntHunter() {
     }
   }
   hunter.stepsSinceMove++;
-  if (hunter.stepsSinceMove >= 2) {
+  if (hunter.stepsSinceMove >= game.droneEvery) {
     hunter.stepsSinceMove = 0;
     stepHunterTowardRunner(game.maze, hunter, game.player, blockedSet());
   }
@@ -502,11 +586,12 @@ function huntSentry(sentry) {
   }
   if (sentry.mode === 'patrol' && sentrySeesRunner(game.maze, sentry, game.player)) {
     raiseSentryAlarm(sentry);
+    game.alarms++;
     sfx.sentryAlarm();
     say('Sentry alarm! Break line of sight!');
   }
   sentry.stepsSinceMove++;
-  if (sentry.stepsSinceMove >= 2) {
+  if (sentry.stepsSinceMove >= (sentry.mode === 'alarm' ? game.alarmEvery : game.droneEvery)) {
     sentry.stepsSinceMove = 0;
     if (sentry.mode === 'alarm') stepSentryChase(game.maze, sentry, game.player, blockedSet());
     else stepSentryPatrol(sentry);
@@ -548,13 +633,21 @@ function completeLevel() {
     par: game.maze.par,
     hits: game.hits,
     portalUses: game.portalUses,
+    mult: game.mult,
   });
   game.score = game.breakdown.total;
   game.totalScore += game.score;
   game.lastGrade = escapeGrade(game.steps, game.maze.par, game.shardsGot, game.maze.shards.length, game.time);
-  const prevBest = game.best[game.level];
+  game.lastUnlocked = awardAchievements(runStats(true));
+  game.sectorsCleared++;
+  if (game.mode === 'overdrive') {
+    game.overdriveCleared++;
+    game.bestOverdrive = Math.max(game.bestOverdrive, game.overdriveCleared);
+  }
+  const bestKey = game.mode === 'daily' ? `daily-${game.dailyDate}` : game.sector;
+  const prevBest = game.best[bestKey];
   if (!prevBest || game.time < prevBest.time) {
-    game.best[game.level] = { time: game.time, steps: game.steps };
+    game.best[bestKey] = { time: game.time, steps: game.steps };
   }
   const c = cellCenterPx(game.maze.exit.x, game.maze.exit.y);
   game.juice.ring(c.x, c.y, '#34ffa3');
@@ -565,21 +658,33 @@ function completeLevel() {
   game.juice.freeze(0.09);
   sfx.win();
   sfx.stamp();
-  game.state = game.level >= LEVELS.length - 1 ? 'victory' : 'complete';
-  game.nextIn = 3.4;
-  say(game.state === 'victory' ? 'Mainframe escaped. Every sector charted.' : `Sector clear — escape grade ${game.lastGrade}, score ${game.breakdown.total}!`);
+  game.state = game.mode === 'campaign' && game.sector >= LEVELS.length ? 'victory' : 'complete';
+  game.nextIn = game.mode === 'daily' ? 9999 : 3.4;
+  say(game.state === 'victory' ? 'Mainframe escaped. Overdrive unlocked!'
+    : game.mode === 'daily' ? `Daily seed ${game.dailyDate} cleared — grade ${game.lastGrade}!`
+      : `Sector clear — escape grade ${game.lastGrade}, score ${game.breakdown.total}!`);
 }
 
 function advanceLevel() {
-  if (game.level >= LEVELS.length - 1) {
-    game.totalScore = 0;
-    startLevel(0, false);
-  } else {
-    startLevel(game.level + 1, false);
+  if (game.mode === 'daily') {
+    game.mode = 'campaign';
+    startSector(1);
+    game.state = 'title';
+    return;
   }
+  if (game.mode === 'campaign' && game.sector >= LEVELS.length) game.mode = 'overdrive';
+  startSector(game.sector + 1);
   game.state = 'playing';
   sfx.start();
-  say(`Sector ${game.level + 1}. The exit glows somewhere ahead.`);
+  say(game.mode === 'overdrive' ? `OVERDRIVE sector ${game.sector}. Deeper, faster, hungrier.`
+    : `Sector ${game.sector}. The exit glows somewhere ahead.`);
+}
+
+function gameOver() {
+  game.state = 'gameover';
+  game.bestOverdrive = Math.max(game.bestOverdrive, game.overdriveCleared);
+  sfx.hunterTouch();
+  say(`Overdrive ended at sector ${game.sector}. Total score ${game.totalScore}.`);
 }
 
 function update(dt) {
@@ -588,7 +693,11 @@ function update(dt) {
     game.messageT -= dt;
     if (game.messageT <= 0) game.message = '';
   }
-  if (frozenWorld || game.frozen || game.helpOpen) return;
+  if (!game.frozen) {
+    for (const toast of game.toasts) toast.t -= dt;
+    game.toasts = game.toasts.filter((t) => t.t > 0);
+  }
+  if (frozenWorld || game.frozen || game.helpOpen || game.achPanel) return;
   game.bumpCooldown = Math.max(0, game.bumpCooldown - dt);
   game.player.squash = Math.max(0, game.player.squash - dt * 6);
   for (const fp of game.footprints) fp.a -= dt * 0.22;
@@ -596,8 +705,12 @@ function update(dt) {
 
   if (game.state === 'playing') {
     game.time += dt;
-    game.battery = drainBatteryForTime(game.battery, dt);
-    game.sensorRadius = sensorRadiusForBattery(game.battery);
+    game.battery = drainBatteryForTime(game.battery, dt, game.drainScale);
+    game.sensorRadius = sensorRadiusForBattery(game.battery, game.diff.sensor);
+    if (game.mode === 'overdrive' && game.battery <= 0) {
+      gameOver();
+      return;
+    }
     if (batteryIsLow(game.battery) && !game.lowBatteryWarned) {
       game.lowBatteryWarned = true;
       sfx.lowBattery();
@@ -657,8 +770,11 @@ function update(dt) {
 function draw(now) {
   drawWorld(ctx, game, now);
   drawPanel(ctx, game, now);
-  if (game.state === 'title') drawTitleOverlay(ctx, game);
+  drawToasts(ctx, game, now);
+  if (game.achPanel) drawAchievementsPanel(ctx, game);
+  else if (game.state === 'title') drawTitleOverlay(ctx, game);
   else if (game.helpOpen) drawHelpOverlay(ctx, game);
+  else if (game.state === 'gameover') drawGameOverOverlay(ctx, game);
   else if (game.state === 'complete' || game.state === 'victory') {
     drawCompleteOverlay(ctx, game);
     game.juice.draw(ctx); // confetti celebrates over the clear card
@@ -675,30 +791,56 @@ const KEY_DIRS = {
 function beginRun() {
   ensureAudio();
   startMusic();
+  if (game.achPanel) {
+    game.achPanel = false;
+    syncToggleButtons();
+    return;
+  }
   if (game.helpOpen) {
     game.helpOpen = false;
     return;
   }
   if (game.state === 'title') {
-    game.state = 'playing';
-    sfx.start();
-    say('Follow the green glow. Your schematic traces as you scan.');
-  } else if (game.state === 'complete') {
+    startRun(game.modeSel);
+  } else if (game.state === 'complete' || game.state === 'victory') {
     advanceLevel();
-  } else if (game.state === 'victory') {
-    game.totalScore = 0;
-    startLevel(0, false);
-    game.state = 'playing';
+  } else if (game.state === 'gameover') {
+    game.mode = 'campaign';
+    startSector(1);
+    game.state = 'title';
   }
 }
 
-// Accessibility toggles, shared by keys and the on-screen buttons.
+function toggleAchievements() {
+  game.achPanel = !game.achPanel;
+  syncToggleButtons();
+  say(game.achPanel ? `Achievements: ${game.achievements.unlocked.size} of 10 unlocked.` : 'Achievements closed.');
+}
+
+function cycleDifficulty(delta) {
+  game.diffIndex = (game.diffIndex + delta + DIFFICULTIES.length) % DIFFICULTIES.length;
+  game.diff = DIFFICULTIES[game.diffIndex];
+  sfx.key();
+  say(`Difficulty ${game.diff.name} — score x${game.diff.mult}.`);
+}
+
+const MODE_ORDER = ['campaign', 'overdrive', 'daily'];
+function cycleMode(delta) {
+  const i = MODE_ORDER.indexOf(game.modeSel);
+  game.modeSel = MODE_ORDER[(i + delta + MODE_ORDER.length) % MODE_ORDER.length];
+  sfx.key();
+  say(game.modeSel === 'overdrive' ? 'OVERDRIVE: endless sectors from 6. Empty battery ends the run.'
+    : game.modeSel === 'daily' ? `DAILY SEED ${todayUTC()}: one maze, same for everyone today.`
+      : 'CAMPAIGN: five sectors to escape the mainframe.');
+}
+
 const toggleButtons = {};
 function syncToggleButtons() {
   if (toggleButtons.contrast) toggleButtons.contrast.setAttribute('aria-pressed', String(game.settings.highContrast));
   if (toggleButtons.motion) toggleButtons.motion.setAttribute('aria-pressed', String(game.settings.reducedMotion));
   if (toggleButtons.text) toggleButtons.text.setAttribute('aria-pressed', String(game.settings.largeText));
   if (toggleButtons.help) toggleButtons.help.setAttribute('aria-pressed', String(game.helpOpen));
+  if (toggleButtons.trophy) toggleButtons.trophy.setAttribute('aria-pressed', String(game.achPanel));
 }
 function toggleContrast() {
   game.settings.highContrast = !game.settings.highContrast;
@@ -736,6 +878,16 @@ window.addEventListener('keydown', (ev) => {
     beginRun();
     return;
   }
+  if (game.state === 'title' && !game.achPanel) {
+    if (ev.code === 'ArrowLeft' || ev.code === 'KeyA') { cycleDifficulty(-1); return; }
+    if (ev.code === 'ArrowRight' || ev.code === 'KeyD') { cycleDifficulty(1); return; }
+    if (ev.code === 'ArrowUp' || ev.code === 'KeyW') { cycleMode(-1); return; }
+    if (ev.code === 'ArrowDown' || ev.code === 'KeyS') { cycleMode(1); return; }
+    if (ev.code === 'Digit1') { game.diffIndex = 0; cycleDifficulty(0); return; }
+    if (ev.code === 'Digit2') { game.diffIndex = 1; cycleDifficulty(0); return; }
+    if (ev.code === 'Digit3') { game.diffIndex = 2; cycleDifficulty(0); return; }
+  }
+  if (ev.code === 'KeyG') { toggleAchievements(); return; }
   if (ev.code === 'KeyH') { toggleHelp(); return; }
   if (ev.code === 'KeyC') { toggleContrast(); return; }
   if (ev.code === 'KeyT') { toggleText(); return; }
@@ -746,14 +898,17 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (ev.code === 'KeyR') {
-    if (game.state === 'victory') {
-      game.totalScore = 0;
-      startLevel(0, false);
+    if (game.state === 'victory' || game.state === 'gameover') {
+      startRun(game.mode === 'overdrive' ? 'overdrive' : 'campaign');
+    } else if (game.mode === 'daily') {
+      startSector(3, { spec: DAILY_SPEC, seed: dailySeedFor(game.dailyDate) });
+      game.state = 'playing';
     } else {
-      startLevel(game.level, false);
+      startSector(game.sector);
+      game.state = 'playing';
     }
-    game.state = 'playing';
     game.helpOpen = false;
+    game.achPanel = false;
     say('Back to the boot pad. The schematic is blank again.');
     return;
   }
@@ -764,7 +919,6 @@ window.addEventListener('keydown', (ev) => {
   }
   const dir = KEY_DIRS[ev.code];
   if (dir && game.state === 'playing' && !game.helpOpen) {
-    // Double-tap a direction to latch the sprint dash until released.
     const nowMs = performance.now();
     if (lastTap.code === ev.code && nowMs - lastTap.at < 280) game.sprintLatch = true;
     lastTap = { code: ev.code, at: nowMs };
@@ -788,7 +942,20 @@ canvas.addEventListener('pointerdown', (ev) => {
   const rect = canvas.getBoundingClientRect();
   const mx = ((ev.clientX - rect.left) / rect.width) * canvas.width;
   const my = ((ev.clientY - rect.top) / rect.height) * canvas.height;
-  if (game.state !== 'playing' || game.helpOpen) {
+  if (game.state === 'title' && !game.achPanel) {
+    const zone = (game.titleZones || []).find((z) => mx >= z.x && mx <= z.x + z.w && my >= z.y && my <= z.y + z.h);
+    if (zone) {
+      if (zone.id.startsWith('mode-')) { game.modeSel = zone.id.slice(5); cycleMode(0); }
+      else if (zone.id.startsWith('diff-')) { game.diffIndex = Number(zone.id.slice(5)); cycleDifficulty(0); }
+      else if (zone.id === 'trophy') toggleAchievements();
+      else if (zone.id === 'daily') { game.modeSel = 'daily'; startRun('daily'); }
+      else if (zone.id === 'start') startRun(game.modeSel);
+      return;
+    }
+    beginRun();
+    return;
+  }
+  if (game.state !== 'playing' || game.helpOpen || game.achPanel) {
     beginRun();
     return;
   }
@@ -809,15 +976,16 @@ canvas.addEventListener('pointerdown', (ev) => {
   }
 });
 
-// On-screen accessibility + sprint buttons (DOM, keyboard-focusable).
 function wireButtons() {
   const grab = (id) => document.getElementById(id);
   toggleButtons.help = grab('btn-help');
+  toggleButtons.trophy = grab('btn-trophy');
   toggleButtons.contrast = grab('btn-contrast');
   toggleButtons.motion = grab('btn-motion');
   toggleButtons.text = grab('btn-text');
   const sprintBtn = grab('btn-sprint');
   if (toggleButtons.help) toggleButtons.help.addEventListener('click', () => { ensureAudio(); toggleHelp(); });
+  if (toggleButtons.trophy) toggleButtons.trophy.addEventListener('click', () => { ensureAudio(); toggleAchievements(); });
   if (toggleButtons.contrast) toggleButtons.contrast.addEventListener('click', () => { ensureAudio(); toggleContrast(); });
   if (toggleButtons.motion) toggleButtons.motion.addEventListener('click', () => { ensureAudio(); toggleMotion(); });
   if (toggleButtons.text) toggleButtons.text.addEventListener('click', () => { ensureAudio(); toggleText(); });
@@ -830,7 +998,6 @@ function wireButtons() {
 }
 wireButtons();
 
-// --- Screenshot staging ----------------------------------------------------
 
 function stageRevealTo(fraction) {
   const total = game.maze.cols * game.maze.rows;
@@ -861,7 +1028,6 @@ function stageWalkTo(targetIdx, opts) {
     const cell = route[i];
     reveal(cell.x, cell.y, 3.35);
     game.trail.push({ x: cell.x, y: cell.y });
-    // A short spur every few junctions so the schematic shows scanned branches.
     if (i % 6 === 3) {
       const spur = neighbours(game.maze, cell.x, cell.y, null)
         .find((n) => !route.some((r) => r.x === n.x && r.y === n.y));
@@ -885,13 +1051,11 @@ function stageWalkTo(targetIdx, opts) {
   game.player.face = game.player.dirX || 1;
   game.steps = targetIdx + (o.extraSteps || 0);
   if (o.armLasers) {
-    while (!laserArmed(game.steps)) game.steps++;
+    while (!laserArmed(game.steps, game.laserHalf)) game.steps++;
   }
-  game.laserWasArmed = laserArmed(game.steps);
+  game.laserWasArmed = laserArmed(game.steps, game.laserHalf);
   game.time = o.time || 0;
 
-  // Collect the shards nearest the staged route: the walk detoured for
-  // them, so their cells join the traced schematic too.
   const walked = route.slice(0, targetIdx + 1);
   const byRoute = game.maze.shards
     .map((shard) => ({
@@ -909,7 +1073,6 @@ function stageWalkTo(targetIdx, opts) {
   game.shardsGot = got;
   game.score = got * SHARD_SCORE + (o.scoreBonus || 0);
 
-  // Pads the route has passed stand lit, with the last one as respawn.
   let litCount = 0;
   for (const pad of game.maze.pads) {
     const ti = route.findIndex((c) => c.x === pad.x && c.y === pad.y);
@@ -945,7 +1108,6 @@ function stageWalkTo(targetIdx, opts) {
     game.shield = true;
     reveal(game.maze.shieldPickup.x, game.maze.shieldPickup.y, 1.8);
   }
-  // Charge cells the route has passed were absorbed along the way.
   for (const cell of game.maze.chargeCells) {
     if (!cell.onRoute) continue;
     const fi = route.findIndex((c) => c.x === cell.x && c.y === cell.y);
@@ -956,15 +1118,13 @@ function stageWalkTo(targetIdx, opts) {
     }
   }
   game.battery = o.battery ?? clamp(100 - game.steps * 0.55, 34, 88);
-  game.sensorRadius = sensorRadiusForBattery(game.battery);
+  game.sensorRadius = sensorRadiusForBattery(game.battery, game.diff.sensor);
   game.portalUses = o.portalUses || 0;
   game.hits = o.hits || 0;
   if (o.revealTo) stageRevealTo(o.revealTo);
-  // Portals the runner has scanned glow on the board and the map.
   for (const portal of game.maze.portals || []) reveal(portal.x, portal.y, 1.4);
   if (game.hunter && game.hunter.active) {
     if (o.hunterBehind) {
-      // A few route cells back, but not folded on top of the runner:
       let behind = route[Math.max(0, targetIdx - o.hunterBehind)];
       let bestScore = -Infinity;
       for (let back = 2; back <= 9 && targetIdx - back >= 0; back++) {
@@ -985,8 +1145,8 @@ function stageWalkTo(targetIdx, opts) {
     game.hunterDist = hunterDistance(game.maze, game.hunter, game.player, blockedSet());
   }
   if (o.stageSentry && game.sentries.length > 0) {
-    // Park the first sentry where its vision cone shows best: try
-    const sentry = game.sentries[0];
+    const parked = [];
+    for (const sentry of game.sentries) {
     let best = null;
     let bestScore = -Infinity;
     sentry.cells.forEach((c, i) => {
@@ -998,13 +1158,14 @@ function stageWalkTo(targetIdx, opts) {
           facing: { dx: Math.sign(nextCell.x - c.x), dy: Math.sign(nextCell.y - c.y) },
         };
         const cone = sentryConeCells(game.maze, trial);
-        if (cone.some((cc) => cc.x === pos.x && cc.y === pos.y)) continue;
+        if (parked.some((p) => p.x === c.x && p.y === c.y)) continue;
+        if (!o.sentryAlarm && cone.some((cc) => cc.x === pos.x && cc.y === pos.y)) continue;
         const d = Math.abs(c.x - pos.x) + Math.abs(c.y - pos.y);
         if (d < 3) continue;
-        // Keep the sentry off the frame's edge rows so its body and
         const edgePenalty = (c.y <= 0 || c.y >= game.maze.rows - 1 || c.x <= 0 || c.x >= game.maze.cols - 1) ? 60 : 0;
         const coneNear = cone.length ? Math.min(...cone.map((cc) => Math.abs(cc.x - pos.x) + Math.abs(cc.y - pos.y))) : 99;
-        const score = cone.length * 10 - d - coneNear * 3 - edgePenalty;
+        const score = cone.length * 10 - d - coneNear * 3 - edgePenalty
+          - (cone.length < 2 ? 60 : 0) - Math.max(0, d - 12) * 6;
         if (score > bestScore) {
           bestScore = score;
           best = { idx: i, dir, facing: trial.facing };
@@ -1019,11 +1180,21 @@ function stageWalkTo(targetIdx, opts) {
       sentry.fx = sentry.x;
       sentry.fy = sentry.y;
       sentry.facing = best.facing;
+      parked.push({ x: sentry.x, y: sentry.y });
       reveal(sentry.x, sentry.y, 2.6);
+    }
+    }
+    if (o.sentryAlarm && game.sentries[0]) {
+      const s0 = game.sentries[0];
+      s0.mode = 'alarm';
+      s0.alarmSteps = 6;
+      const dx = Math.sign(pos.x - s0.x);
+      const dy = Math.sign(pos.y - s0.y);
+      s0.facing = Math.abs(pos.x - s0.x) >= Math.abs(pos.y - s0.y) ? { dx: dx || 1, dy: 0 } : { dx: 0, dy: dy || 1 };
+      game.alarms = 1;
     }
   }
   if (o.sprint) {
-    // Mid-dash: stamina part-spent, footprints and trail behind.
     game.sprinting = true;
     game.stamina = 62;
     game.footprints = [];
@@ -1042,31 +1213,42 @@ function stageWalkTo(targetIdx, opts) {
 
 function stageShot(name) {
   if (name === 'start') {
-    // Cover: sector 3 mid-dash — portal pair glowing, sentry cone out,
-    startLevel(2, false);
-    const patrol = game.maze.sentryPatrols[0];
-    let coverIdx = Math.floor(game.maze.route.length * 0.55);
-    if (patrol) {
-      const cx = patrol.cells.reduce((a, c) => a + c.x, 0) / patrol.cells.length;
-      const cy = patrol.cells.reduce((a, c) => a + c.y, 0) / patrol.cells.length;
-      let bestScore = Infinity;
-      game.maze.route.forEach((c, i) => {
-        if (i < game.maze.route.length * 0.3 || i > game.maze.route.length * 0.75) return;
-        const d = Math.abs(c.x - cx) + Math.abs(c.y - cy);
-        if (d >= 4 && d < bestScore) {
-          bestScore = d;
-          coverIdx = i;
-        }
-      });
-    }
-    stageWalkTo(coverIdx, {
-      time: 47.2, shards: 3, extraSteps: 8, takeKey: true, openGates: 1,
-      battery: 64, revealTo: 0.7, sprint: true, stageSentry: true, portalUses: 1,
+    game.mode = 'overdrive';
+    game.overdriveCleared = 1;
+    game.bestOverdrive = 1;
+    game.totalScore = 940;
+    startSector(7, { seed: levelSeed(42, 6) }); // seed 42 frames both patrols + exit
+    const exit = game.maze.exit;
+    const tile = game.layout.tile;
+    let coverIdx = Math.floor(game.maze.route.length * 0.7);
+    let bestScore = Infinity;
+    game.maze.route.forEach((c, i) => {
+      if (i < game.maze.route.length * 0.3 || i > game.maze.route.length * 0.94) return;
+      const cam = cameraFor(game.maze, game.layout, { x: c.x + 0.5, y: c.y + 0.5 });
+      const exitPx = cam.ox + (exit.x + 0.5) * tile;
+      if (exitPx < 40 || exitPx > 844) return; // exit portal fully in frame
+      let d = 0;
+      for (const patrol of game.maze.sentryPatrols) {
+        const inFrame = patrol.cells.some((pc) => {
+          const pxv = cam.ox + (pc.x + 0.5) * tile;
+          return pxv > 20 && pxv < 864;
+        });
+        if (!inFrame) return; // both sentry cones must show
+        d += Math.min(...patrol.cells.map((pc) => Math.abs(pc.x - c.x) + Math.abs(pc.y - c.y)));
+      }
+      if (d < bestScore) {
+        bestScore = d;
+        coverIdx = i;
+      }
     });
+    stageWalkTo(coverIdx, {
+      time: 96.4, shards: 5, extraSteps: 8, takeKey: true, openGates: 1,
+      battery: 64, revealTo: 0.62, sprint: true, stageSentry: true, portalUses: 2, hunterBehind: 4,
+    });
+    game.runPortalUses = 4;
     game.state = 'playing';
     const c = cellCenterPx(game.player.x, game.player.y);
     game.juice.burst(c.x, c.y, { count: 28, color: '#22d3ee', speed: 125 });
-    // Dash trail strung along the last cells of the run, mid-sprint.
     const route = game.maze.route;
     const tIdx = route.findIndex((r) => r.x === game.player.x && r.y === game.player.y);
     for (let i = Math.max(1, tIdx - 4); i <= tIdx; i++) {
@@ -1075,45 +1257,56 @@ function stageShot(name) {
       game.juice.dashTrail(pc.x, pc.y, Math.sign(route[i].x - pp.x), Math.sign(route[i].y - pp.y), '#67e8f9');
     }
     game.juice.floatText(c.x, c.y - 20, `+${SHARD_SCORE} SHARD`, '#22d3ee');
-    say('Firewall open. The exit light is closer now.');
+    say('OVERDRIVE 7 — exit light closer now.');
   } else if (name === 'play') {
-    // Sector 2: access key in hand, lit pad behind, firewall ahead,
-    // shield cell on, portal pair scanned.
-    startLevel(1, false);
+    startLevel(1);
     const gate = game.maze.gates[0];
     const gateIdx = game.maze.route.findIndex((c) => c.x === gate.x && c.y === gate.y);
     stageWalkTo(Math.max(6, gateIdx - 3), {
-      time: 58.4, shards: 3, extraSteps: 6, takeKey: true, shield: true, battery: 72,
+      time: 58.4, shards: 3, extraSteps: 6, takeKey: true, shield: true, battery: 72, portalUses: 2,
     });
+    game.runPortalUses = 5;
+    awardAchievements(runStats(false));
     game.state = 'playing';
     say('Access key in hand. The firewall is just ahead.');
   } else if (name === 'deep') {
-    // Sector 4: lasers armed, hunter two cells back, battery guttering.
-    startLevel(3, false);
+    startLevel(3);
     const route = game.maze.route;
     let nearIdx = Math.floor(route.length * 0.6);
     let bestDist = Infinity;
+    const patrol = game.maze.sentryPatrols[0];
+    const pcx = patrol ? patrol.cells.reduce((a, c) => a + c.x, 0) / patrol.cells.length : 0;
+    const pcy = patrol ? patrol.cells.reduce((a, c) => a + c.y, 0) / patrol.cells.length : 0;
     route.forEach((c, i) => {
-      for (const t of game.maze.laserCells) {
-        const d = Math.abs(c.x - t.x) + Math.abs(c.y - t.y);
-        if (d < bestDist && i > route.length * 0.3) {
-          bestDist = d;
-          nearIdx = i;
-        }
+      if (i <= route.length * 0.3) return;
+      let laserD = 99;
+      for (const t of game.maze.laserCells) laserD = Math.min(laserD, Math.abs(c.x - t.x) + Math.abs(c.y - t.y));
+      const d = laserD * 2 + Math.abs(c.x - pcx) + Math.abs(c.y - pcy);
+      if (d < bestDist) {
+        bestDist = d;
+        nearIdx = i;
       }
     });
     stageWalkTo(nearIdx, {
       time: 134.6, shards: 5, extraSteps: 5, takeKey: true, openGates: 1,
-      battery: 17, armLasers: true, hunterBehind: 2, stageSentry: true,
+      battery: 14, armLasers: true, hunterBehind: 2, stageSentry: true, sentryAlarm: true,
     });
     game.state = 'playing';
-    say('Battery low — sensors shrinking. Find a charge cell!');
+    say('Sentry alarm! Battery low — find a charge cell!');
   } else if (name === 'end') {
-    // Sector 3 clear: itemized breakdown, S grade stamp, confetti.
-    startLevel(2, false);
+    game.mode = 'overdrive';
+    game.sectorsCleared = 7;
+    game.overdriveCleared = 2;
+    game.bestOverdrive = 2;
+    game.totalScore = 1840;
+    game.runPortalUses = 4;
+    game.achievements.unlocked.add('first-escape');
+    game.achievements.unlocked.add('ghost-runner');
+    startSector(8);
     stageWalkTo(game.maze.route.length - 2, {
-      shards: 6, takeKey: true, openGates: 1, battery: 41, portalUses: 2, hits: 0,
+      shards: 9, takeKey: true, openGates: 2, battery: 84, portalUses: 2, hits: 0, revealTo: 0.89,
     });
+    game.alarms = 1;
     game.player.x = game.maze.exit.x;
     game.player.y = game.maze.exit.y;
     game.player.fx = game.maze.exit.x;
@@ -1124,16 +1317,16 @@ function stageShot(name) {
     game.time = game.maze.par * 0.42;
     game.cam = cameraFor(game.maze, game.layout, { x: game.maze.exit.x + 0.5, y: game.maze.exit.y + 0.5 });
     completeLevel();
+    game.toasts = []; // the clear card's badge row carries the news
     game.state = 'complete';
     game.nextIn = 3;
   }
   updateGradePreview();
-  // Settle staged juice into a photogenic mid-burst frame.
   const settle = name === 'end' ? 4 : name === 'start' ? 6 : 10;
   for (let i = 0; i < settle; i++) game.juice.update(1 / 60);
 }
 
-startLevel(0, false);
+startLevel(0);
 if (SHOT) stageShot(SHOT);
 
 let last = performance.now();
