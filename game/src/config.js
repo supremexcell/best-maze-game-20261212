@@ -1,5 +1,4 @@
-// NEON CIRCUIT — tuning numbers, sector themes and the level table.
-// One clear job: every magic number the other modules read lives here.
+// NEON CIRCUIT v4 — tuning, sector themes, levels, difficulties, overdrive.
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -11,7 +10,6 @@ export const SPRINT_STEP_MS = 59; // sprint dash: exactly twice walking speed
 export const SENSOR_RADIUS = 3.35; // cells of full sensor sweep at full battery
 export const EXPLORE_RADIUS = 3.35; // cells the sensors log onto the schematic
 
-// Battery charge: wrong turns cost power. Charge drains per step and per
 export const BATTERY_MAX = 100;
 export const BATTERY_PER_STEP = 1.2;
 export const BATTERY_PER_SECOND = 0.45;
@@ -19,23 +17,18 @@ export const BATTERY_LOW = 25; // below this the sensors gutter and warn
 export const CHARGE_REFILL = 55;
 export const CHARGE_ROUTE_GAP = 26; // a charge cell at least this often on the true route
 
-// Sprint dash: hold Shift (or double-tap a direction) for 2x speed while
-// stamina lasts. Stamina refills while walking or standing still.
 export const STAMINA_MAX = 100;
 export const STAMINA_DRAIN_PER_SECOND = 34;
 export const STAMINA_REGEN_PER_SECOND = 22;
 
-// The hunter drone chases from level 4, one cell per two runner steps —
 export const HUNTER_TOUCH_PENALTY = 10;
 export const SPIKE_PENALTY = 5;
 
-// Sentry drones patrol fixed routes from level 3 with a vision cone.
 export const SENTRY_TOUCH_PENALTY = 5;
 export const SENTRY_CONE_RANGE = 3; // cells of vision straight ahead
 export const SENTRY_ALARM_STEPS = 7; // runner steps of chase after an alarm
 export const SENTRY_DORMANT_STEPS = 9; // runner steps a caught sentry stays down
 
-// Laser gates from level 4: marked corridors arm and disarm on a step
 export const LASER_HALF_PERIOD = 12; // steps disarmed, then steps armed
 
 export const LEVELS = [
@@ -46,7 +39,6 @@ export const LEVELS = [
   { cols: 31, rows: 19, shards: 9, gates: 2, braid: 0.18, pads: 4, spikes: 6, laserCells: 5, shield: true, hunter: true, portalPairs: 2, sentries: 2 },
 ];
 
-// Five mainframe sectors, one neon palette each on dark navy, so every
 export const THEMES = [
   {
     name: 'Boot Sector',
@@ -96,13 +88,11 @@ export const PALETTE = {
   gate: '#fb7185',
   danger: '#ff4d6d',
   good: '#4ade80',
-  // Schematic map inks: dark panel, cyan traces, bright walked route.
   mapBg: '#06101f',
   mapTrace: '#155e75',
   mapWall: '#22d3ee',
   mapRoute: '#f0fdff',
   mapExit: '#34ffa3',
-  // Hazards and tools.
   battery: '#fbbf24',
   batteryLow: '#ff4d6d',
   stamina: '#34d399',
@@ -128,7 +118,6 @@ export const PORTAL_BONUS_PER_USE = 15;
 export const PORTAL_BONUS_CAP = 45;
 export const NO_HIT_BONUS = 40;
 
-// Score breakdown for the clear screen: every point itemized so the
 export function scoreBreakdown(run) {
   const base = EXIT_SCORE + run.keysGot * KEY_SCORE + run.padsLit * PAD_SCORE + run.chargeGot * CHARGE_SCORE;
   const shards = run.shardsGot * SHARD_SCORE;
@@ -137,11 +126,12 @@ export function scoreBreakdown(run) {
   const parBonus = run.steps <= run.par ? 50 : run.steps <= Math.ceil(run.par * 1.15) ? 25 : 0;
   const noHitBonus = run.hits === 0 ? NO_HIT_BONUS : 0;
   const portalBonus = Math.min(PORTAL_BONUS_CAP, run.portalUses * PORTAL_BONUS_PER_USE);
-  const total = base + shards + timeBonus + parBonus + noHitBonus + portalBonus;
-  return { base, shards, timeBonus, parBonus, noHitBonus, portalBonus, total };
+  const subtotal = base + shards + timeBonus + parBonus + noHitBonus + portalBonus;
+  const mult = run.mult || 1;
+  const total = Math.round(subtotal * mult);
+  return { base, shards, timeBonus, parBonus, noHitBonus, portalBonus, subtotal, mult, total };
 }
 
-// Escape grade: a stamp earned from steps against par, shards gathered
 export function escapeGrade(steps, par, shardsGot, shardsTotal, seconds) {
   const stepRatio = par / Math.max(1, steps);
   const shardRatio = shardsTotal > 0 ? shardsGot / shardsTotal : 1;
@@ -163,3 +153,31 @@ export function formatTime(seconds) {
 export function levelSeed(baseSeed, levelIndex) {
   return (baseSeed * 100003 + (levelIndex + 1) * 7919) >>> 0;
 }
+
+export const DIFFICULTIES = [
+  { id: 'casual', name: 'CASUAL', battery: 0.7, sensor: 1.18, droneEvery: 3, alarmEvery: 2, sentryDelta: -1, laserHalf: 16, mult: 1 },
+  { id: 'standard', name: 'STANDARD', battery: 1, sensor: 1, droneEvery: 2, alarmEvery: 2, sentryDelta: 0, laserHalf: 12, mult: 1.5 },
+  { id: 'overclock', name: 'OVERCLOCK', battery: 1.35, sensor: 0.85, droneEvery: 2, alarmEvery: 1, sentryDelta: 1, laserHalf: 9, mult: 2 },
+];
+
+export function applyDifficulty(spec, diff) {
+  const sentries = Math.max(0, Math.min(3, (spec.sentries || 0) + diff.sentryDelta));
+  return { ...spec, sentries };
+}
+
+export function overdriveSpec(sector) {
+  const depth = Math.max(1, sector - 5);
+  return {
+    cols: Math.min(41, 31 + depth * 2), rows: Math.min(25, 19 + depth),
+    shards: 9 + Math.min(3, depth - 1), gates: sector >= 9 ? 3 : 2,
+    braid: 0.18, pads: 4, spikes: Math.min(9, 6 + depth - 1),
+    laserCells: Math.min(7, 5 + depth - 1), shield: true, hunter: true,
+    portalPairs: 2, sentries: sector >= 8 ? 3 : 2,
+  };
+}
+
+export function overdriveDrain(sector) {
+  return 1 + Math.min(0.3, Math.max(0, sector - 5) * 0.04);
+}
+
+export const DAILY_SPEC = { cols: 25, rows: 17, shards: 8, gates: 2, braid: 0.15, pads: 3, spikes: 5, laserCells: 4, shield: true, hunter: true, portalPairs: 2, sentries: 2 };
