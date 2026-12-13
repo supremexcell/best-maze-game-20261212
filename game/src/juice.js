@@ -1,7 +1,7 @@
-// Hand-rolled juice for EMBERWAKE: a particle pool, floating score text,
-// trauma-based screen shake and a short hitstop. Footstep dust, gem
-// sparkle trails and exit confetti are presets over the same pool. Juice
-// only reads events; it never changes gameplay state.
+// Hand-rolled juice for NEON CIRCUIT: a particle pool, floating score
+// text, trauma-based screen shake and a short hitstop. Dash trails,
+// shard sparkle trails and exit confetti are presets over the same
+// pool. Juice only reads events; it never changes gameplay state.
 
 import { clamp } from './random.js';
 
@@ -51,7 +51,33 @@ export class Juice {
     }
   }
 
-  // A soft puff of vault dust under the keeper's boots.
+  setReduced(reduced) {
+    this.reduced = !!reduced;
+    if (this.reduced) {
+      this.particles = [];
+      this.trauma = 0;
+      this.hitstop = 0;
+    }
+  }
+
+  // Sprint dash trail: bright streaks shed behind the runner-bot,
+  // stretched along its travel direction and fading fast.
+  dashTrail(x, y, dirX, dirY, color) {
+    if (this.reduced) return;
+    for (let i = 0; i < 3; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: x - dirX * i * 7 + (Math.random() - 0.5) * 5,
+        y: y - dirY * i * 7 + (Math.random() - 0.5) * 5,
+        vx: -dirX * (40 + Math.random() * 40),
+        vy: -dirY * (40 + Math.random() * 40),
+        life: 0, ttl: 0.34 + Math.random() * 0.14, size: 2.8,
+        color: color || '#67e8f9', gravity: 0,
+      });
+    }
+  }
+
+  // A soft puff of circuit dust under the runner's treads.
   dust(x, y, color) {
     if (this.reduced) return;
     for (let i = 0; i < 4; i++) {
