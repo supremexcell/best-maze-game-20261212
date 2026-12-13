@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NEON CIRCUIT: Portals, Sentry Drones &amp; Sprint Dash</title>
+<title>NEON CIRCUIT: Endless Overdrive, Portals &amp; Sentry Drones</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #050914; }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #game:focus-visible { outline: 3px solid #22d3ee; outline-offset: -3px; }
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #toolbar {
-    position: fixed; right: 14px; bottom: 40px; width: 368px;
-    display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end;
+    position: fixed; right: 14px; bottom: 40px; width: 384px;
+    display: flex; flex-wrap: nowrap; gap: 5px; justify-content: flex-end;
   }
   #toolbar button {
-    font: 700 12px system-ui, sans-serif; color: #eaf6ff;
+    font: 700 11.5px system-ui, sans-serif; color: #eaf6ff;
     background: #0a1a33; border: 1.5px solid #1e3a5f; border-radius: 8px;
-    padding: 6px 10px; cursor: pointer;
+    padding: 6px 7px; cursor: pointer; white-space: nowrap;
   }
   #toolbar button:hover { border-color: #22d3ee; }
   #toolbar button:focus-visible { outline: 3px solid #fde047; outline-offset: 2px; }
@@ -25,10 +25,11 @@
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720" tabindex="0" aria-label="NEON CIRCUIT: guide the runner-bot through five neon mainframe sectors. Use WASD or arrow keys to move, hold Shift to sprint dash, press H for help. Reach the green EXIT portal in each sector."></canvas>
+<canvas id="game" width="1280" height="720" tabindex="0" aria-label="NEON CIRCUIT: guide the runner-bot through neon mainframe sectors in Campaign, endless Overdrive, or the Daily Seed. On the title screen use arrow keys to pick mode and difficulty, Enter to start, G for achievements. Use WASD or arrow keys to move, hold Shift to sprint dash, press H for help. Reach the green EXIT portal in each sector."></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 <div id="toolbar" role="toolbar" aria-label="Game options">
   <button id="btn-help" type="button" aria-pressed="false" aria-label="Toggle help card (H)">Help</button>
+  <button id="btn-trophy" type="button" aria-pressed="false" aria-label="Toggle achievements panel (G)">Trophies</button>
   <button id="btn-contrast" type="button" aria-pressed="false" aria-label="Toggle high contrast (C)">Contrast</button>
   <button id="btn-motion" type="button" aria-pressed="false" aria-label="Toggle reduced motion (V)">Motion</button>
   <button id="btn-text" type="button" aria-pressed="false" aria-label="Toggle large text (T)">Text</button>
