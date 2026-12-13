@@ -1,7 +1,4 @@
 // Hand-rolled juice for NEON CIRCUIT: a particle pool, floating score
-// text, trauma-based screen shake and a short hitstop. Dash trails,
-// shard sparkle trails and exit confetti are presets over the same
-// pool. Juice only reads events; it never changes gameplay state.
 
 import { clamp } from './random.js';
 
@@ -60,8 +57,6 @@ export class Juice {
     }
   }
 
-  // Sprint dash trail: bright streaks shed behind the runner-bot,
-  // stretched along its travel direction and fading fast.
   dashTrail(x, y, dirX, dirY, color) {
     if (this.reduced) return;
     for (let i = 0; i < 3; i++) {
@@ -77,7 +72,6 @@ export class Juice {
     }
   }
 
-  // A soft puff of circuit dust under the runner's treads.
   dust(x, y, color) {
     if (this.reduced) return;
     for (let i = 0; i < 4; i++) {
@@ -93,8 +87,6 @@ export class Juice {
     }
   }
 
-  // Sparkles strung along the cells the keeper just walked — the gem's
-  // light trailing home. Points are pixel positions, oldest first.
   sparkleTrail(points, color) {
     if (this.reduced) return;
     points.forEach((p, i) => {
@@ -109,7 +101,6 @@ export class Juice {
     });
   }
 
-  // Exit confetti: bright paper thrown up and left to fall.
   confetti(x, y) {
     if (this.reduced) return;
     const colors = ['#52ffa8', '#ffd94d', '#4dd8ff', '#ff7ad9', '#ffb347'];
@@ -141,7 +132,6 @@ export class Juice {
     this.hitstop = Math.max(this.hitstop, seconds);
   }
 
-  // Returns true while a hitstop is freezing the world.
   update(dt) {
     this.time += dt;
     if (this.hitstop > 0) {
