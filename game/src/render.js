@@ -1,9 +1,10 @@
-// All drawing for NEON CIRCUIT: neon sectors on dark navy, circuit
+// All drawing for NEON CIRCUIT v4: neon sectors, HUD, mode select,
 
 import {
-  VIEW_W, VIEW_H, PANEL_X, VIEW_PAD, PALETTE, THEMES,
+  VIEW_W, VIEW_H, PANEL_X, VIEW_PAD, PALETTE, THEMES, DIFFICULTIES,
   formatTime,
 } from './config.js';
+import { ACHIEVEMENTS } from './modes.js';
 import { cellKey } from './maze.js';
 import { laserArmed, stepsToLaserChange, batteryIsLow } from './hazards.js';
 import { sentryConeCells } from './drones.js';
@@ -58,8 +59,6 @@ export function drawWorld(ctx, game, now) {
   const hc = game.settings && game.settings.highContrast;
   const lightR = game.sensorRadius; // cells, shrinks as the battery drains
 
-  // Mainframe backdrop: deep navy with a faint circuit grid, never a
-  // black void around the maze.
   ctx.fillStyle = hc ? '#000000' : theme.bgDeep;
   ctx.fillRect(0, 0, PANEL_X, VIEW_H);
   ctx.strokeStyle = hc ? 'rgba(255,255,255,0.05)' : 'rgba(103,232,249,0.05)';
@@ -82,7 +81,6 @@ export function drawWorld(ctx, game, now) {
   const py = (cy) => cam.oy + cy * tile;
   const playerPx = { x: px(game.player.fx) + tile / 2, y: py(game.player.fy) + tile / 2 };
 
-  // Floors: dark navy circuit boards. Explored cells carry glowing
   for (let y = 0; y < maze.rows; y++) {
     for (let x = 0; x < maze.cols; x++) {
       const explored = game.explored.has(cellKey(x, y));
@@ -98,7 +96,6 @@ export function drawWorld(ctx, game, now) {
     }
   }
 
-  // Dash footprints: fading tread marks where the sprint carried.
   if (game.footprints) {
     for (const fp of game.footprints) {
       ctx.globalAlpha = clamp(fp.a, 0, 0.75);
@@ -110,7 +107,6 @@ export function drawWorld(ctx, game, now) {
     ctx.globalAlpha = 1;
   }
 
-  // Start marker: the boot pad the runner woke on.
   ctx.strokeStyle = theme.accent;
   ctx.lineWidth = 1.6;
   ctx.setLineDash([5, 4]);
@@ -123,7 +119,6 @@ export function drawWorld(ctx, game, now) {
 
   drawExit(ctx, game, px(maze.exit.x) + tile / 2, py(maze.exit.y) + tile / 2, tile, now);
 
-  // Portal pair link: a dashed trace between ends once both are known.
   for (const portal of maze.portals || []) {
     if (portal.end !== 0) continue;
     const pair = maze.portals.find((q) => q.pair === portal.pair && q.end === 1);
@@ -172,7 +167,6 @@ export function drawWorld(ctx, game, now) {
     drawFirewall(ctx, px(gate.x), py(gate.y), tile, gate, now);
   }
 
-  // Click-to-walk path preview: fading neon dots.
   if (game.path && game.path.length > 0) {
     ctx.fillStyle = theme.accent;
     game.path.forEach((step, i) => {
@@ -187,8 +181,6 @@ export function drawWorld(ctx, game, now) {
   }
 
   drawWalls(ctx, game, px, py, tile);
-  // Sentry vision cones over the wall glow, so the danger reads
-  // before the runner steps into it.
   drawSentryCones(ctx, game, px, py, tile);
   drawLabels(ctx, game, px, py, tile);
   drawLaserCells(ctx, game, px, py, tile, now);
@@ -196,7 +188,6 @@ export function drawWorld(ctx, game, now) {
   drawHunter(ctx, game, px, py, tile, now);
   drawPlayer(ctx, game, playerPx.x, playerPx.y, tile, now);
 
-  // Sensor sweep: bright core in the sector color, falloff to dark.
   const lightPx = lightR * tile;
   const grad = ctx.createRadialGradient(playerPx.x, playerPx.y, tile * 0.4, playerPx.x, playerPx.y, lightPx);
   grad.addColorStop(0, 'rgba(165,243,252,0.13)');
@@ -205,8 +196,6 @@ export function drawWorld(ctx, game, now) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, PANEL_X, VIEW_H);
 
-  // Fog: explored sectors keep a bright memory; unexplored sectors dim
-  // but their walls and corridors still read.
   for (let y = 0; y < maze.rows; y++) {
     for (let x = 0; x < maze.cols; x++) {
       const dx = x - game.player.fx;
@@ -220,11 +209,8 @@ export function drawWorld(ctx, game, now) {
     }
   }
 
-  // Armed lasers glint through the fog: a hazard the runner can read
-  // before blundering into it.
   drawLaserCells(ctx, game, px, py, tile, now, true);
 
-  // Exit light leaks through the dark so the way out is always worth finding.
   const exitPx = { x: px(maze.exit.x) + tile / 2, y: py(maze.exit.y) + tile / 2 };
   const pulse = 0.5 + 0.5 * Math.sin(now * 2.4);
   const glow = ctx.createRadialGradient(exitPx.x, exitPx.y, 2, exitPx.x, exitPx.y, tile * (1.7 + pulse * 0.5));
@@ -242,7 +228,6 @@ export function drawWorld(ctx, game, now) {
     ctx.fill();
   }
 
-  // Low battery: the frame edges gutter red with the sensors.
   if (batteryIsLow(game.battery) && game.state === 'playing') {
     const a = 0.10 + 0.08 * Math.sin(now * 6);
     const vg = ctx.createRadialGradient(PANEL_X / 2, VIEW_H / 2, VIEW_H * 0.32, PANEL_X / 2, VIEW_H / 2, VIEW_H * 0.78);
@@ -256,8 +241,6 @@ export function drawWorld(ctx, game, now) {
   ctx.restore();
 }
 
-// One explored floor cell's circuit trace: an L-shaped glowing track
-// with a solder node, seeded by the cell so the board looks wired.
 function drawCircuitTrace(ctx, x, y, tile, theme, noise, cx, cy, hc) {
   const v = noise(cx * 2.3 + 31, cy * 2.3 + 7);
   ctx.strokeStyle = hc ? 'rgba(255,255,255,0.35)' : theme.accent;
@@ -294,8 +277,6 @@ function drawWalls(ctx, game, px, py, tile) {
     g.addColorStop(1, shade(theme.wallShadow, hc ? 2.2 : 1.5));
     ctx.fillStyle = g;
     ctx.fillRect(x, y, w, h);
-    // Glowing neon edge: the sector color caps every wall so corridors
-    // read instantly, even shrunk to a thumbnail.
     ctx.fillStyle = theme.wallTop;
     ctx.globalAlpha = hc ? 1 : 0.92;
     if (w >= h) ctx.fillRect(x, y, w, Math.max(1.8, h * 0.26));
@@ -357,8 +338,6 @@ function drawExit(ctx, game, cx, cy, tile, now) {
   ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  // The label always lands fully inside the frame: above the portal
-  // when there is room, below it at the top edge, clamped either way.
   const labelH = Math.max(18, tile * 0.44);
   const aboveY = cy - r - labelH / 2 - 5;
   const labelY = aboveY - labelH / 2 < 6 ? cy + r + labelH / 2 + 5 : aboveY;
@@ -519,7 +498,6 @@ function drawPad(ctx, cx, cy, tile, pad, now) {
   ctx.stroke();
   ctx.fillStyle = pad.lit ? 'rgba(251,191,36,0.22)' : 'rgba(100,116,139,0.18)';
   ctx.fill();
-  // Lightning bolt: the charge-pad glyph.
   ctx.fillStyle = pad.lit ? P.amberSoft : '#94a3b8';
   ctx.beginPath();
   ctx.moveTo(s * 0.12, -s * 0.55);
@@ -580,7 +558,7 @@ function drawShieldPickup(ctx, cx, cy, tile, now) {
 function drawLaserCells(ctx, game, px, py, tile, now, throughFog) {
   const { maze } = game;
   if (!maze.laserCells || maze.laserCells.length === 0) return;
-  const armed = laserArmed(game.steps);
+  const armed = laserArmed(game.steps, game.laserHalf);
   for (const cell of maze.laserCells) {
     const X = px(cell.x);
     const Y = py(cell.y);
@@ -622,8 +600,6 @@ function drawLaserCells(ctx, game, px, py, tile, now, throughFog) {
   }
 }
 
-// World labels drawn after the walls, with a dark outline, so no
-// label is ever clipped or swallowed by wall glow.
 function drawLabels(ctx, game, px, py, tile) {
   const P = PALETTE;
   const label = (text, cx, cy, color) => {
@@ -670,8 +646,6 @@ function drawSentryCones(ctx, game, px, py, tile) {
     ctx.strokeStyle = sentry.mode === 'alarm' ? 'rgba(255,77,109,0.95)' : 'rgba(251,146,60,0.9)';
     ctx.lineWidth = 1.4;
     for (const c of cone) ctx.strokeRect(px(c.x) + 1.5, py(c.y) + 1.5, tile - 3, tile - 3);
-    // Wedge lines from the sentry's eye to the far cone cells, so the
-    // cone reads as vision, not just tinted floor.
     if (cone.length > 0) {
       const sx = px(sentry.fx) + tile / 2;
       const sy = py(sentry.fy) + tile / 2;
@@ -697,7 +671,6 @@ function drawDroneBody(ctx, cx, cy, tile, now, color, core, alarm) {
   glow.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(-tile * 0.8, -tile * 0.8, tile * 1.6, tile * 1.6);
-  // Rotor arms.
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(1.8, tile * 0.05);
   for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
@@ -709,7 +682,6 @@ function drawDroneBody(ctx, cx, cy, tile, now, color, core, alarm) {
     ctx.arc(ox * s * 1.05, oy * s * 1.05, s * 0.3, now * 14, now * 14 + Math.PI * 1.3);
     ctx.stroke();
   }
-  // Hull.
   ctx.fillStyle = core;
   ctx.beginPath();
   ctx.arc(0, 0, s * 0.78, 0, Math.PI * 2);
@@ -717,7 +689,6 @@ function drawDroneBody(ctx, cx, cy, tile, now, color, core, alarm) {
   ctx.strokeStyle = color;
   ctx.lineWidth = Math.max(2, tile * 0.055);
   ctx.stroke();
-  // Eye.
   ctx.fillStyle = alarm ? '#ff4d6d' : color;
   ctx.beginPath();
   ctx.arc(0, 0, s * 0.3, 0, Math.PI * 2);
@@ -767,12 +738,11 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
   const theme = THEMES[game.level];
   const moving = p.moving;
   const bob = moving ? Math.abs(Math.sin(now * 14)) * tile * 0.05 : Math.sin(now * 2) * tile * 0.015;
-  const s = tile * 0.7; // the runner-bot stands big and readable
+  const s = Math.max(tile * 0.7, 25); // the runner-bot stands big even on huge sectors
   const squash = p.squash || 0;
   ctx.save();
   ctx.translate(cx, cy - bob);
   ctx.scale(1 + squash * 0.16, 1 - squash * 0.2);
-  // Sensor glow ring: its reach is the battery's reach.
   const ringR = tile * (0.62 + 0.38 * (game.sensorRadius / 3.35)) * (1 + 0.04 * Math.sin(now * 3));
   const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, ringR);
   glow.addColorStop(0, 'rgba(165,243,252,0.4)');
@@ -784,7 +754,6 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
   ctx.beginPath();
   ctx.arc(0, 0, ringR * 0.66, 0, Math.PI * 2);
   ctx.stroke();
-  // Shield cell bubble.
   if (game.shield) {
     ctx.strokeStyle = 'rgba(56,189,248,0.9)';
     ctx.lineWidth = 2.4;
@@ -794,7 +763,6 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
     ctx.fillStyle = 'rgba(56,189,248,0.10)';
     ctx.fill();
   }
-  // Sprint streaks: speed lines trailing the dash.
   if (game.sprinting) {
     ctx.strokeStyle = theme.accent;
     ctx.lineWidth = 2.4;
@@ -807,18 +775,15 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
     }
     ctx.globalAlpha = 1;
   }
-  // Shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath();
   ctx.ellipse(0, s * 0.98 + bob, s * 0.85, s * 0.24, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Treads.
   ctx.fillStyle = '#1e293b';
   roundRect(ctx, -s * 0.72, s * 0.52, s * 1.44, s * 0.4, s * 0.18);
   ctx.fill();
   ctx.fillStyle = theme.accent;
   for (let i = 0; i < 4; i++) ctx.fillRect(-s * 0.6 + i * s * 0.34, s * 0.62, s * 0.16, s * 0.2);
-  // Body: rounded chassis in brushed steel with sector trim.
   const bodyGrad = ctx.createLinearGradient(0, -s, 0, s * 0.6);
   bodyGrad.addColorStop(0, '#e2e8f0');
   bodyGrad.addColorStop(0.5, '#94a3b8');
@@ -831,7 +796,6 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
   ctx.stroke();
   ctx.fillStyle = theme.accent;
   ctx.fillRect(-s * 0.66, s * 0.28, s * 1.32, s * 0.14);
-  // Visor: a dark band with one bright eye that looks where it runs.
   ctx.fillStyle = '#0b1226';
   roundRect(ctx, -s * 0.5, -s * 0.48, s * 1.0, s * 0.42, s * 0.18);
   ctx.fill();
@@ -845,7 +809,6 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
   ctx.beginPath();
   ctx.arc(lookX - s * 0.04, -s * 0.31 + lookY, s * 0.05, 0, Math.PI * 2);
   ctx.fill();
-  // Antenna with a blinking beacon.
   ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 2.2;
   ctx.beginPath();
@@ -856,7 +819,6 @@ function drawPlayer(ctx, game, cx, cy, tile, now) {
   ctx.beginPath();
   ctx.arc(s * 0.46, -s * 1.06, s * 0.09, 0, Math.PI * 2);
   ctx.fill();
-  // Arms.
   ctx.fillStyle = '#94a3b8';
   ctx.fillRect(-s * 0.86, -s * 0.3, s * 0.2, s * 0.62);
   ctx.fillRect(s * 0.66, -s * 0.3, s * 0.2, s * 0.62);
@@ -880,10 +842,16 @@ export function drawPanel(ctx, game, now) {
   ctx.fillText('NEON CIRCUIT', x0 + 22, 42);
   ctx.fillStyle = P.inkDim;
   ctx.font = `600 ${Math.round(12.5 * fs)}px system-ui, sans-serif`;
-  ctx.fillText('Portals, sentry drones & sprint dash.', x0 + 22, 63);
+  ctx.fillText('Endless Overdrive, portals & sentry drones.', x0 + 22, 63);
   ctx.fillStyle = theme.accent;
   ctx.font = `800 ${Math.round(14 * fs)}px system-ui, sans-serif`;
-  ctx.fillText(`SECTOR ${game.level + 1} / 5 — ${theme.name.toUpperCase()}`, x0 + 22, 86);
+  const sectorLine = game.mode === 'overdrive' ? `OVERDRIVE ${game.sector} — ${theme.name.toUpperCase()}`
+    : game.mode === 'daily' ? `DAILY SEED ${game.dailyDate} — ${theme.name.toUpperCase()}`
+      : `SECTOR ${game.sector} / 5 — ${theme.name.toUpperCase()}`;
+  ctx.fillText(sectorLine, x0 + 22, 86);
+  ctx.fillStyle = P.amberSoft;
+  ctx.font = `800 ${Math.round(12.5 * fs)}px system-ui, sans-serif`;
+  ctx.fillText(`${game.diff.name} · score x${game.mult}${game.mode === 'overdrive' ? ` · depth ${game.overdriveCleared} · best ${game.bestOverdrive}` : ''}`, x0 + 22, 105);
 
   const grade = (game.state === 'complete' || game.state === 'victory')
     ? game.lastGrade
@@ -899,7 +867,7 @@ export function drawPanel(ctx, game, now) {
   const bw = (w - 44 - 10) / 2;
   stats.forEach(([label, value], i) => {
     const bx = x0 + 22 + (i % 2) * (bw + 10);
-    const by = 96 + Math.floor(i / 2) * 56;
+    const by = 114 + Math.floor(i / 2) * 52;
     ctx.fillStyle = '#050d1f';
     roundRect(ctx, bx, by, bw, 48, 8);
     ctx.fill();
@@ -914,18 +882,15 @@ export function drawPanel(ctx, game, now) {
     ctx.fillText(value, bx + 12, by + 40);
   });
 
-  // Battery meter: the wrong-turn budget, always in view.
   const chargeLeft = game.maze.chargeCells.filter((f) => !f.taken).length;
-  drawMeter(ctx, x0 + 22, 268, w - 44, 'BATTERY',
+  drawMeter(ctx, x0 + 22, 276, w - 44, 'BATTERY',
     `${Math.round(game.battery)}% · ${chargeLeft} charge cell${chargeLeft === 1 ? '' : 's'} left`,
     game.battery / 100, batteryIsLow(game.battery) ? P.batteryLow : P.battery,
     batteryIsLow(game.battery) ? P.batteryLow : P.amberSoft, fs);
-  // Stamina meter: the sprint-dash tank.
-  drawMeter(ctx, x0 + 22, 306, w - 44, 'SPRINT STAMINA',
+  drawMeter(ctx, x0 + 22, 314, w - 44, 'SPRINT STAMINA',
     game.sprinting ? 'DASHING!' : `${Math.round(game.stamina)}% · hold Shift`,
     game.stamina / 100, P.stamina, game.sprinting ? P.exit : P.inkDim, fs);
 
-  // Status lines: keys, pads, shield, lasers, drones — the run's stakes.
   const lines = [];
   if (game.maze.gates.length > 0) {
     const anyClosed = game.maze.gates.some((g) => !g.open);
@@ -955,10 +920,10 @@ export function drawPanel(ctx, game, now) {
     });
   }
   if (game.maze.laserCells.length > 0) {
-    const armed = laserArmed(game.steps);
+    const armed = laserArmed(game.steps, game.laserHalf);
     lines.push({
-      text: armed ? `LASERS ARMED — disarm in ${stepsToLaserChange(game.steps)} steps`
-        : `Lasers disarmed — arm in ${stepsToLaserChange(game.steps)} steps`,
+      text: armed ? `LASERS ARMED — disarm in ${stepsToLaserChange(game.steps, game.laserHalf)} steps`
+        : `Lasers disarmed — arm in ${stepsToLaserChange(game.steps, game.laserHalf)} steps`,
       color: armed ? '#ff8fab' : P.inkDim,
     });
   }
@@ -979,7 +944,7 @@ export function drawPanel(ctx, game, now) {
   ctx.font = `700 ${Math.round(12.5 * fs)}px system-ui, sans-serif`;
   lines.slice(0, 4).forEach((line, i) => {
     ctx.fillStyle = line.color;
-    ctx.fillText(line.text, x0 + 22, 356 + i * 19);
+    ctx.fillText(line.text, x0 + 22, 364 + i * 19);
   });
 
   drawSchematic(ctx, game, now, x0 + 22, 438, w - 44, 172);
@@ -988,8 +953,8 @@ export function drawPanel(ctx, game, now) {
   ctx.fillStyle = P.inkDim;
   ctx.font = `600 ${Math.round(11.5 * fs)}px system-ui, sans-serif`;
   const controls = [
-    'WASD/click move · Shift dash · H help · R/P/M',
-    'C contrast · T text · V motion — or the buttons',
+    'WASD/click move · Shift dash · H help · G trophies',
+    'Title: arrows pick mode + difficulty · R/P/M · C/T/V',
   ];
   controls.forEach((line, i) => ctx.fillText(line, x0 + 22, 620 + i * 17));
 
@@ -1028,7 +993,6 @@ function drawMeter(ctx, x, y, w, label, rightText, frac, barColor, rightColor, f
   ctx.stroke();
 }
 
-// The schematic map: a dark board, cyan wall traces, the runner's
 function drawSchematic(ctx, game, now, x, y, w, h) {
   const P = PALETTE;
   const { maze } = game;
@@ -1075,7 +1039,6 @@ function drawSchematic(ctx, game, now, x, y, w, h) {
     }
   }
 
-  // The bright walked route.
   if (game.trail && game.trail.length > 1) {
     ctx.strokeStyle = P.mapRoute;
     ctx.lineWidth = Math.max(1.6, cs * 0.24);
@@ -1127,7 +1090,7 @@ function drawSchematic(ctx, game, now, x, y, w, h) {
   }
   for (const cell of maze.laserCells) {
     if (!game.explored.has(cellKey(cell.x, cell.y))) continue;
-    ctx.fillStyle = laserArmed(game.steps) ? '#ff2e63' : 'rgba(255,46,99,0.4)';
+    ctx.fillStyle = laserArmed(game.steps, game.laserHalf) ? '#ff2e63' : 'rgba(255,46,99,0.4)';
     ctx.fillRect(ox + cell.x * cs + 1, oy + cell.y * cs + 1, cs - 2, cs - 2);
   }
   for (const sentry of game.sentries || []) {
@@ -1144,8 +1107,6 @@ function drawSchematic(ctx, game, now, x, y, w, h) {
     ctx.fill();
   }
 
-  // The exit node: always on the schematic — the way out is marked,
-  // the route is earned.
   const ex = cellCx(maze.exit.x);
   const ey = cellCy(maze.exit.y);
   const pulse = 0.5 + 0.5 * Math.sin(now * 3);
@@ -1164,7 +1125,6 @@ function drawSchematic(ctx, game, now, x, y, w, h) {
   const exitLabelY = ey - cs * 0.7 < mapY + 10 ? ey + cs * 0.7 + 11 : ey - cs * 0.7;
   ctx.fillText('EXIT', clamp(ex, mapX + 20, mapX + mapW - 20), exitLabelY);
 
-  // Runner.
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
@@ -1188,13 +1148,15 @@ const HELP_LEGEND = [
   ['Hunter drone', 'Tracks you from sector 4. Slip past in corridors'],
   ['Laser gate', 'Arms and disarms on a step count — time it'],
   ['Spike trap', '-5s and a bounce; the shield cell absorbs one hit'],
+  ['Overdrive + Daily', 'Endless sectors past 5 · one shared maze a day'],
 ];
 
 export function drawHelpCard(ctx, game, cx, cy, w, title) {
   const P = PALETTE;
   const fs = fontScale(game);
   const rows = HELP_LEGEND.length;
-  const h = 196 + rows * 21;
+  const extra = game.state === 'title' ? 104 : 0; // mode + difficulty selectors
+  const h = 196 + rows * 21 + extra;
   const bx = cx - w / 2;
   const by = cy - h / 2;
   ctx.fillStyle = 'rgba(4,10,24,0.96)';
@@ -1213,11 +1175,12 @@ export function drawHelpCard(ctx, game, cx, cy, w, title) {
   ctx.fillText('Scan each sector onto the schematic, grab shards and keys, reach the EXIT.', cx, by + 88);
   ctx.fillStyle = P.inkDim;
   ctx.font = `600 ${Math.round(13 * fs)}px system-ui, sans-serif`;
-  ctx.fillText('Move: WASD / arrows / click a cell · Shift: sprint dash · H: help', cx, by + 112);
+  ctx.fillText('Move: WASD / arrows / click a cell · Shift: sprint dash · H: help · G: trophies', cx, by + 112);
   ctx.fillText('R restart · P pause · M music · C contrast · T large text · V reduced motion', cx, by + 132);
+  if (game.state === 'title') drawTitleSelectors(ctx, game, cx, by + 148, fs);
   ctx.textAlign = 'left';
   HELP_LEGEND.forEach(([name, desc], i) => {
-    const ly = by + 160 + i * 21;
+    const ly = by + 160 + extra + i * 21;
     ctx.fillStyle = P.ink;
     ctx.font = `800 ${Math.round(12.5 * fs)}px system-ui, sans-serif`;
     ctx.fillText(name, bx + 28, ly);
@@ -1231,9 +1194,143 @@ export function drawHelpCard(ctx, game, cx, cy, w, title) {
   ctx.fillText(game.state === 'title' ? 'Press ENTER or click to boot in' : 'Press H or ENTER to keep running', cx, by + h - 18);
 }
 
+function drawTitleSelectors(ctx, game, cx, topY, fs) {
+  const P = PALETTE;
+  const chip = (id, x, y, w, label, selected, color) => {
+    ctx.fillStyle = selected ? 'rgba(34,211,238,0.20)' : 'rgba(10,26,51,0.85)';
+    roundRect(ctx, x, y, w, 30, 8);
+    ctx.fill();
+    ctx.strokeStyle = selected ? color : P.panelEdge;
+    ctx.lineWidth = selected ? 2.2 : 1.2;
+    ctx.stroke();
+    ctx.fillStyle = selected ? P.ink : P.inkDim;
+    ctx.font = `800 ${Math.round(12.5 * fs)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x + w / 2, y + 20);
+    game.titleZones.push({ id, x, y, w, h: 30 });
+  };
+  const modes = [['campaign', 'CAMPAIGN'], ['overdrive', 'OVERDRIVE'], ['daily', 'DAILY SEED']];
+  const cw = 168;
+  const x0 = cx - (cw * 3 + 20) / 2;
+  modes.forEach(([id, label], i) => chip(`mode-${id}`, x0 + i * (cw + 10), topY, cw, label, game.modeSel === id, P.shard));
+  DIFFICULTIES.forEach((d, i) => chip(`diff-${i}`, x0 + i * (cw + 10), topY + 38, cw, `${d.name} x${d.mult}`, game.diffIndex === i, P.amber));
+  chip('trophy', x0, topY + 76, cw, `TROPHIES ${game.achievements.unlocked.size}/10`, false, P.amber);
+  chip('start', x0 + cw + 10, topY + 76, cw * 2 + 10, 'START RUN', true, P.exit);
+}
+
+export function drawToasts(ctx, game, now) {
+  const P = PALETTE;
+  (game.toasts || []).forEach((toast, i) => {
+    const w = 420;
+    const h = 52;
+    const x = (PANEL_X - w) / 2;
+    const y = 16 + i * (h + 8);
+    const a = clamp(Math.min(1, toast.t / 0.5), 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(28,20,4,0.94)';
+    roundRect(ctx, x, y, w, h, 10);
+    ctx.fill();
+    ctx.strokeStyle = P.amber;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = P.amber;
+    ctx.font = '900 16px system-ui, sans-serif';
+    ctx.fillText(`★ ACHIEVEMENT — ${toast.name.toUpperCase()}`, PANEL_X / 2, y + 22);
+    ctx.fillStyle = P.inkDim;
+    ctx.font = '600 12.5px system-ui, sans-serif';
+    ctx.fillText(toast.desc, PANEL_X / 2, y + 41);
+    ctx.restore();
+  });
+}
+
+export function drawAchievementsPanel(ctx, game) {
+  const P = PALETTE;
+  const fs = fontScale(game);
+  ctx.fillStyle = 'rgba(2,4,10,0.62)';
+  ctx.fillRect(0, 0, PANEL_X, VIEW_H);
+  const bw = 560;
+  const bh = 452;
+  const bx = (PANEL_X - bw) / 2;
+  const by = (VIEW_H - bh) / 2;
+  ctx.fillStyle = 'rgba(4,10,24,0.97)';
+  roundRect(ctx, bx, by, bw, bh, 16);
+  ctx.fill();
+  ctx.strokeStyle = P.amber;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.amber;
+  ctx.font = `900 ${Math.round(27 * fs)}px system-ui, sans-serif`;
+  ctx.fillText(`ACHIEVEMENTS ${game.achievements.unlocked.size}/10`, PANEL_X / 2, by + 44);
+  ACHIEVEMENTS.forEach((ach, i) => {
+    const ly = by + 84 + i * 34;
+    const got = game.achievements.unlocked.has(ach.id);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = got ? P.amber : '#3d5a80';
+    ctx.font = `900 ${Math.round(17 * fs)}px system-ui, sans-serif`;
+    ctx.fillText(got ? '★' : '☆', bx + 34, ly);
+    ctx.fillStyle = got ? P.ink : P.inkDim;
+    ctx.font = `800 ${Math.round(14.5 * fs)}px system-ui, sans-serif`;
+    ctx.fillText(ach.name, bx + 64, ly);
+    ctx.fillStyle = P.inkDim;
+    ctx.font = `600 ${Math.round(12.5 * fs)}px system-ui, sans-serif`;
+    ctx.fillText(ach.desc, bx + 64, ly + 16);
+  });
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.exit;
+  ctx.font = `800 ${Math.round(14 * fs)}px system-ui, sans-serif`;
+  ctx.fillText('Press G or ENTER to close', PANEL_X / 2, by + bh - 18);
+}
+
+export function drawGameOverOverlay(ctx, game) {
+  const P = PALETTE;
+  const fs = fontScale(game);
+  ctx.fillStyle = 'rgba(2,4,10,0.5)';
+  ctx.fillRect(0, 0, PANEL_X, VIEW_H);
+  const bw = 500;
+  const bh = 320;
+  const bx = (PANEL_X - bw) / 2;
+  const by = (VIEW_H - bh) / 2 - 10;
+  ctx.fillStyle = 'rgba(4,10,24,0.96)';
+  roundRect(ctx, bx, by, bw, bh, 16);
+  ctx.fill();
+  ctx.strokeStyle = P.danger;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.danger;
+  ctx.font = `900 ${Math.round(31 * fs)}px system-ui, sans-serif`;
+  ctx.fillText('OVERDRIVE ENDED', PANEL_X / 2, by + 52);
+  ctx.fillStyle = P.inkDim;
+  ctx.font = `600 ${Math.round(14 * fs)}px system-ui, sans-serif`;
+  ctx.fillText('The battery died. The mainframe keeps the rest.', PANEL_X / 2, by + 80);
+  const rows = [
+    ['Sectors cleared', `${game.sectorsCleared}`],
+    ['Overdrive depth', `${game.overdriveCleared}`],
+    ['Best depth', `${game.bestOverdrive}`],
+    ['Total score', `${game.totalScore}`],
+  ];
+  ctx.font = `700 ${Math.round(16 * fs)}px system-ui, sans-serif`;
+  rows.forEach(([k, v], i) => {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.inkDim;
+    ctx.fillText(k, bx + 80, by + 128 + i * 32);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = P.ink;
+    ctx.fillText(v, bx + bw - 80, by + 128 + i * 32);
+  });
+  ctx.textAlign = 'center';
+  ctx.fillStyle = P.amberSoft;
+  ctx.font = `800 ${Math.round(15 * fs)}px system-ui, sans-serif`;
+  ctx.fillText('ENTER: title · R: new Overdrive run', PANEL_X / 2, by + bh - 24);
+}
+
 export function drawTitleOverlay(ctx, game) {
   ctx.fillStyle = 'rgba(2,4,10,0.55)';
   ctx.fillRect(0, 0, PANEL_X, VIEW_H);
+  game.titleZones = [];
   drawHelpCard(ctx, game, PANEL_X / 2, VIEW_H / 2 - 6, 620, 'NEON CIRCUIT');
 }
 
@@ -1249,7 +1346,7 @@ export function drawCompleteOverlay(ctx, game) {
   ctx.fillStyle = 'rgba(2,4,10,0.46)';
   ctx.fillRect(0, 0, PANEL_X, VIEW_H);
   const bw = 520;
-  const bh = 430;
+  const bh = 478;
   const bx = (PANEL_X - bw) / 2;
   const by = (VIEW_H - bh) / 2 - 16;
   ctx.fillStyle = 'rgba(4,10,24,0.96)';
@@ -1261,11 +1358,12 @@ export function drawCompleteOverlay(ctx, game) {
   ctx.textAlign = 'center';
   ctx.fillStyle = P.exit;
   ctx.font = `900 ${Math.round(32 * fs)}px system-ui, sans-serif`;
-  ctx.fillText(game.state === 'victory' ? 'MAINFRAME ESCAPED' : `SECTOR ${game.level + 1} CLEAR`, PANEL_X / 2, by + 48);
+  ctx.fillText(game.state === 'victory' ? 'MAINFRAME ESCAPED'
+    : game.mode === 'overdrive' ? `OVERDRIVE ${game.sector} CLEAR`
+      : game.mode === 'daily' ? 'DAILY SEED CLEAR' : `SECTOR ${game.sector} CLEAR`, PANEL_X / 2, by + 48);
 
   drawGradeStamp(ctx, PANEL_X / 2, by + 112, game.lastGrade || 'C');
 
-  // Itemized score breakdown: every point accounted for.
   const b = game.breakdown || { base: 0, shards: 0, timeBonus: 0, parBonus: 0, noHitBonus: 0, portalBonus: 0, total: game.score };
   const rows = [
     ['Base (exit + keys + pads)', `${b.base}`],
@@ -1274,6 +1372,7 @@ export function drawCompleteOverlay(ctx, game) {
     ['Par bonus', `${b.parBonus}`],
     ['No-hit bonus', `${b.noHitBonus}`],
     ['Portal bonus', `${b.portalBonus}`],
+    [`Difficulty ${game.diff.name}`, `x${b.mult ?? game.mult}`],
   ];
   ctx.font = `700 ${Math.round(15 * fs)}px system-ui, sans-serif`;
   rows.forEach(([k, v], i) => {
@@ -1296,19 +1395,32 @@ export function drawCompleteOverlay(ctx, game) {
   ctx.textAlign = 'right';
   ctx.fillText(`${b.total}`, bx + bw - 70, by + 186 + rows.length * 24 + 14);
 
+  const badges = (game.lastUnlocked || []).slice(0, 3);
+  if (badges.length > 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = P.amber;
+    ctx.font = `800 ${Math.round(14 * fs)}px system-ui, sans-serif`;
+    const extra = (game.lastUnlocked.length > 3) ? ` +${game.lastUnlocked.length - 3} more` : '';
+    ctx.fillText(badges.map((a) => `★ ${a.name}`).join('   ') + extra, PANEL_X / 2, by + bh - 78);
+  }
   ctx.font = `600 ${Math.round(13.5 * fs)}px system-ui, sans-serif`;
   ctx.textAlign = 'left';
   ctx.fillStyle = P.inkDim;
-  const bestText = game.best[game.level] ? ` · Best ${formatTime(game.best[game.level].time)}` : '';
+  const bestKey = game.mode === 'daily' ? `daily-${game.dailyDate}` : game.sector;
+  const bestText = game.best[bestKey] ? ` · Best ${formatTime(game.best[bestKey].time)}` : '';
   ctx.fillText(`Time ${formatTime(game.time)} · Steps ${game.steps} (par ${game.maze.par})${bestText}`, bx + 70, by + bh - 52);
   ctx.textAlign = 'center';
   ctx.fillStyle = P.amberSoft;
   ctx.font = `800 ${Math.round(15 * fs)}px system-ui, sans-serif`;
-  const nextTheme = game.state === 'victory' ? null : THEMES[game.level + 1];
+  const nextTheme = THEMES[game.sector % THEMES.length];
   ctx.fillText(
     game.state === 'victory'
-      ? `Total score ${game.totalScore} — press R to run it again`
-      : `Next sector: ${nextTheme.name} — in ${Math.max(0, Math.ceil(game.nextIn))}… (Enter to go now)`,
+      ? `Total ${game.totalScore} — ENTER: endless Overdrive · R: campaign again`
+      : game.mode === 'daily'
+        ? `Daily ${game.dailyDate} done · Total ${game.totalScore} — ENTER: title`
+        : game.mode === 'overdrive'
+          ? `Overdrive depth ${game.overdriveCleared} · Best ${game.bestOverdrive} · Total ${game.totalScore} — next in ${Math.max(0, Math.ceil(game.nextIn))}…`
+          : `Next sector: ${nextTheme.name} — in ${Math.max(0, Math.ceil(game.nextIn))}… (Enter to go now)`,
     PANEL_X / 2,
     by + bh - 22,
   );
